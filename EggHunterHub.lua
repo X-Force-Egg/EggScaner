@@ -9,7 +9,7 @@
       Tamaño <= 5 -> Tamaño ^ 1.85
       Tamaño >  5 -> (Tamaño / 5) ^ 1.2 * 19.637875755794113
 
-    MODO CACERÍA (v3.2):
+    MODO CACERÍA (v3.3):
       - Raro CONFIRMADO (2 escaneos seguidos) → avisa al radar y salta.
       - Sin raro y HOP_WHEN_DRY = true → salta rápido a otro servidor
         (solo dentro de la ventana de búsqueda). Con false, se queda quieto.
@@ -21,10 +21,18 @@
       - Salto rápido (3s + 0-2s de jitter aleatorio).
       - Sistema de "Claim": evita que dos bots entren al mismo servidor.
         Un solo pedido /api/claim/pick reserva el primer servidor libre de una lista.
-        (v3.2) Si el servidor ya se reservó en el pick, al llegar no se vuelve a reservar
+        Si el servidor ya se reservó en el pick, al llegar no se vuelve a reservar
         (menos peticiones y menos escrituras en la base de datos del Worker).
       - Si el bot queda SOLO con un raro, se queda (HOLD_IF_ALONE) para que el link siga vivo.
       - Cada aviso lleva el link de unión correcto (joinUrl + deepLink).
+
+    NOVEDADES v3.3:
+      - Ahora también entra a servidores con 1 jugador (MIN_PLAYERS = 1; antes 2).
+      - Al llegar a un servidor escanea más rápido las primeras veces (ARRIVAL_FAST_SCANS)
+        para decidir antes si hay raro o si hay que saltar.
+      - Un escaneo "sin raro" ya no cuenta si el servidor todavía no cargó los huevos
+        (DRY_MIN_EGGS / DRY_LOAD_GRACE): evita irse de un servidor que aún se estaba llenando.
+      - Pide la lista de servidores apenas llegas (prefetch), así el primer salto no espera a Roblox.
 ]]
 
 local Players = game:GetService("Players")
@@ -39,6 +47,7 @@ local LocalPlayer = Players.LocalPlayer
 -- Identidad estable del bot (antes era el JobId, que cambia en cada salto)
 local BOT_ID = tostring(LocalPlayer.UserId)
 local canFile = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+local ARRIVED_AT = os.clock() -- momento en que este script arrancó en este servidor
 
 -- Semilla única por instancia para que varios bots no elijan el mismo servidor
 pcall(function()
@@ -90,7 +99,7 @@ C.HOP_JITTER = 2
 C.SCAN_TIMEOUT = 25
 C.RARE_MIN_VALUE = 0
 C.HUNT_IDLE_SECONDS = 300
-C.MIN_PLAYERS = 2
+C.MIN_PLAYERS = 1          -- (antes 2) ahora también prefiere servidores con 1 jugador
 C.MAX_PLAYERS_PREF = 5
 C.MAX_PLAYERS_HARD = 7
 C.HOP_PAGES = 2
@@ -111,6 +120,13 @@ C.SAVE_FILE = "EggHunterHub_state.json"
 C.HOP_WHEN_DRY = true
 C.DRY_HOP_DELAY = 2
 C.DRY_SCANS_NEEDED = 2
+-- Un escaneo "sin raro" solo cuenta si el servidor ya cargó al menos DRY_MIN_EGGS huevos,
+-- o si ya pasaron DRY_LOAD_GRACE segundos desde que entré (por si de verdad está vacío).
+C.DRY_MIN_EGGS = 10
+C.DRY_LOAD_GRACE = 12
+-- Al llegar a un servidor, los primeros escaneos van más rápido para decidir antes
+C.ARRIVAL_FAST_SCANS = 4
+C.ARRIVAL_SCAN_DELAY = 2
 
 -- Claim Multi-Bot
 C.CLAIM_ENABLED = true
@@ -151,6 +167,7 @@ C.MUTATION_MULTIPLIERS = { Golden = 2, Silver = 1.5, Rainbow = 3 }
 local IS_MOBILE = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 if IS_MOBILE then
 	C.AUTO_REFRESH_SECONDS = 5.5
+	C.ARRIVAL_SCAN_DELAY = 2.5
 	C.MAX_CARDS = 7
 	C.HOP_DELAY_SECONDS = 3
 	C.HOP_JITTER = 2.5
@@ -365,8 +382,9 @@ local saveState, pullEggs, commitEggs, cyclePhase
 local lastScan = { at = 0 }
 local lastCount, lastGrowAt = 0, 0
 local invoking = false
-local scanDelay = C.AUTO_REFRESH_SECONDS
+local scanDelay = C.ARRIVAL_SCAN_DELAY
 local failStreak = 0
+local goodScans = 0 -- escaneos buenos desde que entré a este servidor
 
 local lastScanMsg = "Preparando..."
 local radarStatus, radarStatusUntil = "", 0
@@ -920,7 +938,15 @@ local function loadEggs(manual)
 			pcall(render)
 		end
 
-		scanDelay = (failStreak > 0 and failStreak <= 4) and C.FAST_RETRY_SECONDS or C.AUTO_REFRESH_SECONDS
+		-- Ritmo del siguiente escaneo: reintento rápido si falló, rápido también justo después de llegar, normal después
+		if list then goodScans += 1 end
+		if failStreak > 0 and failStreak <= 4 then
+			scanDelay = C.FAST_RETRY_SECONDS
+		elseif goodScans < C.ARRIVAL_FAST_SCANS then
+			scanDelay = C.ARRIVAL_SCAN_DELAY
+		else
+			scanDelay = C.AUTO_REFRESH_SECONDS
+		end
 
 		isLoading = false
 		if manual == true then UI.setRefreshing(false) end
@@ -1253,7 +1279,7 @@ local function pickServer()
 		serverCache = {}
 		state.serverList = nil
 		sortFlip = not sortFlip
-		return nil, "Sin servidores de 0-" .. C.MAX_PLAYERS_HARD .. " jugadores, pido otra lista"
+		return nil, "Sin servidores de " .. C.MIN_PLAYERS .. "-" .. C.MAX_PLAYERS_HARD .. " jugadores, pido otra lista"
 	end
 
 	local server, err, claimed = claimPick(ordered)
@@ -1522,7 +1548,11 @@ task.spawn(function()
 				dryCount = 0
 			else
 				rareConfirmCount = 0
-				if fresh then dryCount += 1 end
+				if fresh then
+					-- Solo cuenta como "sin raro" si el servidor ya cargó los huevos (o si ya pasó el tiempo de gracia)
+					local loaded = #eggs >= C.DRY_MIN_EGGS or (os.clock() - ARRIVED_AT) >= C.DRY_LOAD_GRACE
+					if loaded then dryCount += 1 end
+				end
 			end
 		end
 		local rareConfirmed = rareConfirmCount >= 2 and scannedOnce
@@ -1674,3 +1704,6 @@ if state.autoHop then
 end
 
 task.delay(0.8, loadEggs)
+-- Pide la lista de servidores apenas llego (si ya hay una fresca en caché no hace nada),
+-- así el primer salto no tiene que esperar a Roblox.
+if state.autoHop then task.delay(1.5, prefetchList) end
