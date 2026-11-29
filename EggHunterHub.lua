@@ -268,6 +268,7 @@ local function getMutations(egg)
 end
 
 local function calculateValue(name, scale, muts)
+	if scale ~= scale or scale < 0 then scale = 0 end
 	local scaleFactor
 	if scale > C.SCALE_THRESHOLD then
 		scaleFactor = (scale / C.SCALE_THRESHOLD) ^ C.SCALE_BIG_EXPONENT * C.SCALE_BIG_CONSTANT
@@ -284,7 +285,9 @@ local function calculateValue(name, scale, muts)
 			table.insert(unknown, m)
 		end
 	end
-	return (PRICE_TABLE[name] or C.DEFAULT_PRICE) * scaleFactor * mutMult, unknown
+	local money = (PRICE_TABLE[name] or C.DEFAULT_PRICE) * scaleFactor * mutMult
+	if money ~= money or money == math.huge then money = 0 end
+	return money, unknown
 end
 
 local function dropAge(droppedAt, now)
@@ -318,9 +321,12 @@ local function buildEgg(egg, now)
 	local status, reason = evaluateAvailability(stateName, egg.CarrierUserId)
 	local area = egg.AreaId or egg.Area or egg.Zone
 
+	local uid = egg.Uid or egg.UID or egg.uid or egg.Id or egg.id
+		or string.format("%s|%.4f|%s|%s", name, scale, tostring(area), table.concat(muts, ","))
+
 	return {
-		uid = egg.Uid or egg.UID or egg.uid or egg.Id or egg.id
-			or string.format("%s|%.4f|%s|%s", name, scale, tostring(area), table.concat(muts, ",")),
+		uid = uid,
+		key = tostring(uid) .. "|" .. name,
 		name = name,
 		area = area or "Zona",
 		scale = scale,
@@ -339,7 +345,7 @@ local function buildEgg(egg, now)
 	}
 end
 
-local function eggKey(e) return tostring(e.uid) .. "|" .. e.name end
+local function eggKey(e) return e.key end
 local function notifyKey(e) return game.JobId .. "|" .. eggKey(e) end
 
 local function isNotifiable(e)
@@ -414,6 +420,7 @@ if C.RELAY_KEY_MISSING then
 end
 
 local httpRequest = request or http_request or (syn and syn.request) or (http and http.request) or (fluxus and fluxus.request)
+local queueOnTeleport = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 
 --==================================================
 -- RENDER
@@ -487,19 +494,28 @@ local function getSnapshotRemote()
 	end
 end
 
+local stuckInvokes, lastStuckAt = 0, 0 -- llamadas al servidor que nunca respondieron
+
 local function invokeSnapshot(remote, timeout)
 	local thread = coroutine.running()
 	local finished, timedOut, ok, data = false, false, false, nil
+	local timer
 
 	task.spawn(function()
 		local o, d = pcall(function() return remote:InvokeServer() end)
-		if timedOut then return end
+		if timedOut then
+			stuckInvokes = math.max(stuckInvokes - 1, 0)
+			return
+		end
 		finished, ok, data = true, o, d
+		if timer then pcall(task.cancel, timer) end
 		task.spawn(thread)
 	end)
-	task.delay(timeout, function()
+	timer = task.delay(timeout, function()
 		if finished then return end
 		timedOut = true
+		stuckInvokes += 1
+		lastStuckAt = os.clock()
 		task.spawn(thread)
 	end)
 
@@ -611,6 +627,10 @@ end
 local function pullEggsRaw(timeout)
 	local remote = getSnapshotRemote()
 	if not remote then return nil, "No se encontró AskFieldEggSnapshot" end
+
+	if stuckInvokes >= 3 and os.clock() - lastStuckAt < 20 then
+		return nil, "El servidor no responde al escaneo"
+	end
 
 	local done, ok, data = invokeSnapshot(remote, timeout)
 	if not done then return nil, "El servidor tardó demasiado" end
@@ -827,6 +847,8 @@ local function isAutoNotifyCandidate(e)
 		and isNotifiable(e) and not sentUids[notifyKey(e)]
 end
 
+local warnedUnknownRarity = {}
+
 local function notifyRadar(list)
 	if not radarOn or not C.RELAY_CONFIGURED or not httpRequest or sending then return end
 	if _G.EggHunterInstance ~= INSTANCE_ID then return end
@@ -854,7 +876,16 @@ local function notifyRadar(list)
 	if #unknownList > 0 then
 		table.sort(unknownList)
 		unknownNote = " • sin rareza: " .. table.concat(unknownList, ", ")
-		warn("[EggHunter] huevos sin rareza (faltan en precios.lua):", table.concat(unknownList, ", "))
+		local newNames = {}
+		for _, n in ipairs(unknownList) do
+			if not warnedUnknownRarity[n] then
+				warnedUnknownRarity[n] = true
+				newNames[#newNames + 1] = n
+			end
+		end
+		if #newNames > 0 then
+			warn("[EggHunter] huevos sin rareza (faltan en precios.lua):", table.concat(newNames, ", "))
+		end
 	end
 
 	if #pending == 0 then
@@ -1009,7 +1040,7 @@ end
 
 local function releaseServer(serverId)
 	if not C.CLAIM_ENABLED or not httpRequest or C.RELAY_URL == "" or not serverId then return end
-	pcall(httpRequest, {
+	task.spawn(pcall, httpRequest, {
 		Url = C.RELAY_URL .. "/api/claim/release",
 		Method = "POST",
 		Headers = { ["Content-Type"] = "application/json" },
@@ -1345,9 +1376,9 @@ local function hopServer()
 			end
 		end
 
-		if not queued and C.SCRIPT_URL ~= "" and type(queue_on_teleport) == "function" then
+		if not queued and C.SCRIPT_URL ~= "" and type(queueOnTeleport) == "function" then
 			queued = true
-			pcall(queue_on_teleport, string.format('loadstring(game:HttpGet("%s"))()', C.SCRIPT_URL))
+			pcall(queueOnTeleport, string.format('loadstring(game:HttpGet("%s"))()', C.SCRIPT_URL))
 		end
 
 		lastTeleportAt = os.clock()
