@@ -1,5 +1,16 @@
 --[[
-    EGG HUNTER HUB v4.1 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+    EGG HUNTER HUB v4.2 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+
+    NOVEDADES v4.2 (menos desconexiones):
+      - Reconexión más completa: además del cartel de error, detecta el error por GuiService y
+        la caída de red (NetworkClient). Ya no depende solo de poder abrir CoreGui.
+      - Registro de desconexiones en EggHunterHub_disconnects.log (código + motivo), para saber
+        POR QUÉ te sacan y no adivinar.
+      - Arranque desde autoexec más fiable: si una copia falla, la otra ya no se queda cancelada;
+        reintenta la descarga del diseño en vez de rendirse; espera a PlayerGui; guarda una copia
+        de respaldo en workspace (EggHunterHub.lua) la primera vez.
+      - Saltos más calmados (MIN_TELEPORT_GAP 4->8, retrasos un poco mayores): saltar cada ~5 s
+        provoca "Flooded" (772) y Roblox termina cortando la conexión.
 
     INSTALACIÓN:
       1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
@@ -62,11 +73,27 @@ end
 do
 	local prev = _G.EggHunterBootAt
 	if type(prev) == "number" and os.clock() - prev >= 0 and os.clock() - prev < 8 then
-		print("[EggHunter] Ya se está iniciando otra copia, esta se cancela.")
-		return
+		-- Otra copia (autoexec / queue_on_teleport) está arrancando: espero a ver si le sale bien.
+		-- Antes esta copia se cancelaba sin más, y si la primera fallaba no arrancaba ninguna.
+		print("[EggHunter] Hay otra copia arrancando, espero a ver si le sale bien...")
+		task.wait(15)
+		if _G.EggHunterInstance ~= nil then
+			print("[EggHunter] La otra copia ya está corriendo, esta se cancela.")
+			return
+		end
+		print("[EggHunter] La otra copia no llegó a arrancar, sigo yo.")
 	end
 	_G.EggHunterBootAt = os.clock()
 end
+
+-- Si el arranque falla, libera la guardia para que otra copia (o un reintento) pueda arrancar
+local function abortBoot(reason)
+	_G.EggHunterBootAt = nil
+	print("[EggHunter] No arranca: " .. tostring(reason))
+end
+
+-- En autoexec temprano PlayerGui puede no existir todavía
+pcall(function() LocalPlayer:WaitForChild("PlayerGui", 30) end)
 
 -- Identidad estable del bot (antes era el JobId, que cambia en cada salto)
 local BOT_ID = tostring(LocalPlayer.UserId)
@@ -98,6 +125,8 @@ C.FAST_RETRY_SECONDS = 1.5
 -- Arranque / robustez (v4.0)
 C.PLACE_ID = 0                 -- 0 = aprende solo el PlaceId del juego de huevos; o pon el número exacto
 C.QUEUE_ON_BOOT = true         -- se encola para el siguiente teleport apenas arranca
+C.REJOIN_ON_NETWORK_LOSS = true -- también reconecta si se cae la red/conexión (no solo con cartel)
+C.DISCONNECT_LOG = "EggHunterHub_disconnects.log" -- "" = no guardar registro
 C.AUTO_REJOIN = true           -- si te desconectan, vuelve a entrar solo (solo con salto automático activo)
 C.HTTP_TIMEOUT = 12            -- tiempo límite de cualquier petición HTTP
 C.HOP_STUCK_SECONDS = 45       -- si buscar servidor tarda más que esto, se reinicia el salto
@@ -136,7 +165,7 @@ C.FILL_STABLE_SECONDS = 8
 
 -- Salto de servidor (Optimizado Multi-Bot)
 C.SCRIPT_URL = "https://raw.githubusercontent.com/X-Force-Egg/EggScaner/main/EggHunterHub.lua"
-C.HOP_DELAY_SECONDS = 3
+C.HOP_DELAY_SECONDS = 4
 C.HOP_JITTER = 2
 C.SCAN_TIMEOUT = 25
 C.RARE_MIN_VALUE = 0
@@ -151,7 +180,7 @@ C.PICK_FAILS_BEFORE_RANDOM = 5
 C.MIN_FREE_SLOTS = 1
 C.VISITED_TTL = 1800
 C.HOP_RETRY_SECONDS = 6
-C.MIN_TELEPORT_GAP = 4
+C.MIN_TELEPORT_GAP = 8
 C.TELEPORT_WAIT = 45
 C.BAD_SERVER_TTL = 900
 C.HOP_MODE = "list"
@@ -160,7 +189,7 @@ C.SAVE_FILE = "EggHunterHub_state.json"
 
 -- Salto cuando NO hay raro (true = sigue buscando en otros servidores durante la ventana)
 C.HOP_WHEN_DRY = true
-C.DRY_HOP_DELAY = 2
+C.DRY_HOP_DELAY = 3.5
 C.DRY_SCANS_NEEDED = 2
 C.DRY_MIN_EGGS = 10
 C.DRY_LOAD_GRACE = 12
@@ -168,7 +197,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido (v4.1)
-C.VERSION = "4.1"
+C.VERSION = "4.2"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
@@ -232,7 +261,7 @@ if IS_MOBILE then
 	C.AUTO_REFRESH_SECONDS = 5.5
 	C.ARRIVAL_SCAN_DELAY = 2.5
 	C.MAX_CARDS = 7
-	C.HOP_DELAY_SECONDS = 3
+	C.HOP_DELAY_SECONDS = 4
 	C.HOP_JITTER = 2.5
 end
 
@@ -363,7 +392,7 @@ do
 	end
 	local want = (C.PLACE_ID ~= 0) and C.PLACE_ID or savedPlace
 	if want and want ~= game.PlaceId then
-		print("[EggHunter] Este lugar (" .. tostring(game.PlaceId) .. ") no es el del juego de huevos (" .. tostring(want) .. "): no arranco.")
+		abortBoot("este lugar (" .. tostring(game.PlaceId) .. ") no es el del juego de huevos (" .. tostring(want) .. ")")
 		return
 	end
 end
@@ -377,10 +406,29 @@ local SORTS = {
 	{ title = "Tamaño", field = "scale" },
 }
 
-local buildUI = loadModule(C.UI_FILE, "function")
+local buildUI
+for round = 1, 6 do
+	buildUI = loadModule(C.UI_FILE, "function")
+	if buildUI then break end
+	warn(string.format("[EggHunter] No se pudo cargar %s (intento %d/6), reintento en 5s...", C.UI_FILE, round))
+	task.wait(5)
+end
 if not buildUI then
 	warn("[EggHunter] No se pudo cargar " .. C.UI_FILE .. " (revisa tu internet o guárdalo en la carpeta workspace).")
+	abortBoot("sin diseño (UI)")
 	return
+end
+
+-- Copia de respaldo del propio script en workspace (para que el autoexec/queue tenga con qué arrancar si GitHub falla)
+if canFile and C.SCRIPT_URL ~= "" then
+	task.spawn(function()
+		pcall(function()
+			if isfile("EggHunterHub.lua") then return end
+			task.wait(6)
+			local src = fetchText(C.SCRIPT_URL, 3)
+			if src and #src > 200 then writefile("EggHunterHub.lua", src) end
+		end)
+	end)
 end
 
 local sortTitles = {}
@@ -568,6 +616,7 @@ INSTANCE_ID.stop = function()
 end
 
 local connections = {}
+
 local scannedOnce = false
 local state = { autoHop = false, visited = {}, huntActive = false }
 local cycleSamples = {}
@@ -1831,14 +1880,30 @@ end))
 --==================================================
 -- AUTO-RECONEXIÓN (desconexión / kick, NO errores de teleport)
 --==================================================
+local function logDisconnect(source, code, msg)
+	local line = string.format("%s | %s | code=%s | %s | job=%s | modo=%s",
+		os.date("%Y-%m-%d %H:%M:%S"), tostring(source), tostring(code), tostring(msg),
+		tostring(game.JobId), tostring(botMode))
+	warn("[EggHunter] Desconexión detectada: " .. line)
+	if canFile and C.DISCONNECT_LOG ~= "" then
+		pcall(function()
+			local old = isfile(C.DISCONNECT_LOG) and readfile(C.DISCONNECT_LOG) or ""
+			if #old > 20000 then old = old:sub(-10000) end
+			writefile(C.DISCONNECT_LOG, old .. line .. "\n")
+		end)
+	end
+end
+
 local rejoining = false
-local function startRejoin(code)
-	if rejoining or not state.autoHop then return end
+local function startRejoin(source, code, msg)
+	if rejoining then return end
+	logDisconnect(source, code, msg)
+	if not state.autoHop then return end
 	rejoining = true
-	warn("[EggHunter] Desconectado (código " .. tostring(code) .. "): reconectando...")
+	pcall(saveState, true)
 	task.spawn(function()
 		for attempt = 1, 40 do
-			task.wait(math.min(3 + attempt * 2, 25))
+			task.wait(math.min(5 + attempt * 2, 30))
 			if _G.EggHunterInstance ~= INSTANCE_ID then break end
 			ensureQueued()
 			pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
@@ -1847,29 +1912,62 @@ local function startRejoin(code)
 	end)
 end
 
-if C.AUTO_REJOIN and okCoreGui and CoreGui then
-	task.spawn(function()
-		pcall(function()
-			local gui = CoreGui:WaitForChild("RobloxPromptGui", 60)
-			local overlay = gui and gui:WaitForChild("promptOverlay", 60)
-			if not overlay then return end
+local function currentErrorInfo()
+	local okC, code = pcall(function() return GuiService:GetErrorCode().Value end)
+	local okM, msg = pcall(function() return GuiService:GetErrorMessage() end)
+	return okC and code or 0, okM and msg or ""
+end
 
-			local function check(child)
-				if child.Name ~= "ErrorPrompt" then return end
-				task.wait(2)
-				local okC, code = pcall(function() return GuiService:GetErrorCode().Value end)
-				if not okC or code == 0 then return end
-				if code >= 768 and code <= 775 then return end -- errores de teleport: ya los maneja el salto
-				startRejoin(code)
-			end
+if C.AUTO_REJOIN then
+	-- (a) Cartel de error de Roblox (necesita CoreGui)
+	if okCoreGui and CoreGui then
+		task.spawn(function()
+			pcall(function()
+				local gui = CoreGui:WaitForChild("RobloxPromptGui", 60)
+				local overlay = gui and gui:WaitForChild("promptOverlay", 60)
+				if not overlay then return end
 
-			table.insert(connections, overlay.ChildAdded:Connect(function(child)
-				task.spawn(check, child)
-			end))
-			local existing = overlay:FindFirstChild("ErrorPrompt")
-			if existing then task.spawn(check, existing) end
+				local function check(child)
+					if child.Name ~= "ErrorPrompt" then return end
+					task.wait(2)
+					local code, msg = currentErrorInfo()
+					if code == 0 then return end
+					if code >= 768 and code <= 775 then return end -- errores de teleport: ya los maneja el salto
+					startRejoin("cartel", code, msg)
+				end
+
+				table.insert(connections, overlay.ChildAdded:Connect(function(child)
+					task.spawn(check, child)
+				end))
+				local existing = overlay:FindFirstChild("ErrorPrompt")
+				if existing then task.spawn(check, existing) end
+			end)
 		end)
-	end)
+	end
+
+	-- (b) Respaldo sin CoreGui: GuiService avisa del error aunque no podamos ver el cartel
+	table.insert(connections, GuiService.ErrorMessageChanged:Connect(function()
+		task.delay(2, function()
+			local code, msg = currentErrorInfo()
+			if code == 0 or (code >= 768 and code <= 775) then return end
+			startRejoin("guiservice", code, msg)
+		end)
+	end))
+
+	-- (c) Caída de red / conexión cerrada por el servidor
+	if C.REJOIN_ON_NETWORK_LOSS then
+		local okNC, NetworkClient = pcall(game.GetService, game, "NetworkClient")
+		if okNC and NetworkClient then
+			table.insert(connections, NetworkClient.ChildRemoved:Connect(function()
+				task.delay(5, function()
+					-- Si fue por un teleport mío no es una desconexión
+					if hopping or os.clock() - lastTeleportAt < C.TELEPORT_WAIT then return end
+					local code, msg = currentErrorInfo()
+					startRejoin("red", code, msg)
+				end)
+			end))
+		end
+	end
 end
 
 --==================================================
