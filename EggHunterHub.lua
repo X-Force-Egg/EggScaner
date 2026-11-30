@@ -1,5 +1,11 @@
 --[[
-    EGG HUNTER HUB v4.4 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+    EGG HUNTER HUB v4.5 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+
+    NOVEDADES v4.5 (error 279 / "no hay respuesta del servidor"):
+      - Tras una desconexión, el primer intento de volver a entrar sale a los 3 s (antes 7 s).
+      - Además de TeleportService, pulsa solo el botón "Reintentar/Reconectar" del cartel de Roblox
+        (mejor esfuerzo: depende de que el ejecutor tenga firesignal o getconnections).
+      - Los intentos alternan entre botón y teleport para que uno no estorbe al otro.
 
     NOVEDADES v4.4 (todo se actualiza solo, y si una versión sale mala se vuelve a la última buena):
       - El archivo de autoexec ahora es un LANZADOR: si existe la copia local (workspace/EggHunterHub.lua,
@@ -115,7 +121,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v4.4 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v4.5 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -2165,6 +2171,45 @@ local function logDisconnect(source, code, msg)
 	end
 end
 
+-- Pulsa el botón "Reintentar / Reconectar" del cartel de error (mejor esfuerzo). Devuelve true si lo pulsó.
+local RETRY_WORDS = { "reintent", "reconect", "retry", "reconnect" }
+local function pressRetryButton()
+	local pressed = false
+	pcall(function()
+		if not okCoreGui or not CoreGui then return end
+		local gui = CoreGui:FindFirstChild("RobloxPromptGui")
+		local overlay = gui and gui:FindFirstChild("promptOverlay")
+		if not overlay then return end
+		for _, d in ipairs(overlay:GetDescendants()) do
+			if d:IsA("GuiButton") then
+				local text = ""
+				if d:IsA("TextButton") then text = d.Text end
+				if text == "" then
+					for _, t in ipairs(d:GetDescendants()) do
+						if t:IsA("TextLabel") and t.Text ~= "" then text = t.Text break end
+					end
+				end
+				text = string.lower(text)
+				for _, w in ipairs(RETRY_WORDS) do
+					if text:find(w, 1, true) then
+						if type(firesignal) == "function" then
+							pcall(firesignal, d.MouseButton1Click)
+							pcall(firesignal, d.Activated)
+							pressed = true
+						elseif type(getconnections) == "function" then
+							for _, c in ipairs(getconnections(d.Activated)) do pcall(function() c:Fire() end) end
+							for _, c in ipairs(getconnections(d.MouseButton1Click)) do pcall(function() c:Fire() end) end
+							pressed = true
+						end
+						return
+					end
+				end
+			end
+		end
+	end)
+	return pressed
+end
+
 local rejoining = false
 local function startRejoin(source, code, msg)
 	if rejoining then return end
@@ -2174,10 +2219,15 @@ local function startRejoin(source, code, msg)
 	pcall(saveState, true)
 	task.spawn(function()
 		for attempt = 1, 40 do
-			task.wait(math.min(5 + attempt * 2, 30))
+			task.wait(attempt == 1 and 3 or math.min(5 + attempt * 2, 30))
 			if _G.EggHunterInstance ~= INSTANCE_ID then break end
 			ensureQueued()
-			pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+			-- Intentos impares: botón del cartel (si se pudo pulsar, no mando el teleport a la vez).
+			-- Intentos pares, o si no hay botón: teleport directo.
+			local pressed = (attempt % 2 == 1) and pressRetryButton()
+			if not pressed then
+				pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+			end
 		end
 		rejoining = false
 	end)
