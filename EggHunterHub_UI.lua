@@ -3,6 +3,13 @@
     Guarda este archivo en la carpeta workspace de tu ejecutor como: EggHunterHub_UI.lua
     Lo carga EggHunterHub.lua; aquí solo hay interfaz, nada de lógica de huevos.
 
+    v4.2 - MODO LITE (opts.lite, por defecto en la lógica con C.UI_LITE = true):
+      - Panel compacto: solo estado, AUTO HOP, SALTAR, AUTO y ACTUALIZAR. Sin tarjetas, sin
+        estadísticas, sin degradados, sin animaciones. Muchísimas menos piezas que dibujar.
+      - Con C.UI_LITE = false vuelve el diseño completo de siempre.
+      - Arrastre más liviano: ya no escucha cada movimiento del ratón todo el tiempo.
+      - Más robusto: si gethui falla usa PlayerGui, y ya no se queda esperando para siempre.
+
     Mejoras de rendimiento:
       - Las tarjetas se crean UNA vez y se reutilizan (antes se destruían y recreaban en cada cambio).
       - Cada tarjeta solo se actualiza si sus datos cambiaron.
@@ -69,6 +76,7 @@ return function(opts)
 		RARITIES = RARITIES,
 		UNKNOWN_RARITY = UNKNOWN_RARITY,
 		minimized = false,
+		lite = false,
 	}
 
 	--==================================================
@@ -196,20 +204,212 @@ return function(opts)
 		pcall(function() _G.UIDExtractorGui:Destroy() end)
 	end
 
-	local guiParent = LocalPlayer:WaitForChild("PlayerGui")
-	pcall(function()
-		if gethui then guiParent = gethui() end
-	end)
-
 	local ScreenGui = new("ScreenGui", {
 		Name = "UIDExtractorGui",
 		ResetOnSpawn = false,
 		IgnoreGuiInset = true,
 		DisplayOrder = 999,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-	}, guiParent)
+	}, nil)
+
+	-- Prueba gethui() y, si falla, PlayerGui (antes se quedaba esperando PlayerGui para siempre)
+	do
+		local parents = {}
+		pcall(function()
+			if gethui then table.insert(parents, gethui()) end
+		end)
+		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 30)
+		if pg then table.insert(parents, pg) end
+
+		for _, par in ipairs(parents) do
+			if pcall(function() ScreenGui.Parent = par end) and ScreenGui.Parent then break end
+		end
+		if not ScreenGui.Parent then
+			error("no se pudo colocar la interfaz (ni en gethui ni en PlayerGui)")
+		end
+	end
 	_G.UIDExtractorGui = ScreenGui
 	UI.Gui = ScreenGui
+
+	-- Arrastre: solo escucha el movimiento mientras se arrastra de verdad
+	local function makeDraggable(handle, target)
+		local dragging, dragStart, startPos, moveConn
+		local function stopDrag()
+			dragging = false
+			if moveConn then moveConn:Disconnect() moveConn = nil end
+		end
+
+		handle.InputBegan:Connect(function(input)
+			local t = input.UserInputType
+			if t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then return end
+			dragging, dragStart, startPos = true, input.Position, target.Position
+			if moveConn then moveConn:Disconnect() end
+			moveConn = UserInputService.InputChanged:Connect(function(i)
+				local ty = i.UserInputType
+				if dragging and (ty == Enum.UserInputType.MouseMovement or ty == Enum.UserInputType.Touch) then
+					local delta = i.Position - dragStart
+					target.Position = UDim2.new(
+						startPos.X.Scale, startPos.X.Offset + delta.X,
+						startPos.Y.Scale, startPos.Y.Offset + delta.Y
+					)
+				end
+			end)
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then stopDrag() end
+			end)
+		end)
+		ScreenGui.Destroying:Connect(stopDrag)
+	end
+
+	--==================================================
+	-- MODO LITE: panel compacto, sin degradados, sin animaciones, sin tarjetas
+	--==================================================
+	if opts.lite then
+		UI.lite = true
+		local HEAD_H, FULL_H = 46, 128
+		local OFF_COLOR = THEME.Stroke
+		local camera = workspace.CurrentCamera
+		local liteConns = {}
+
+		local LMain = style(new("Frame", {
+			Name = "Main",
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 60),
+			Size = UDim2.fromOffset(320, FULL_H),
+			BackgroundColor3 = THEME.Panel,
+			BorderSizePixel = 0,
+			Active = true,
+			ClipsDescendants = true,
+		}, ScreenGui), 12, THEME.Accent, 0.4)
+
+		local LHeader = new("Frame", {
+			Size = UDim2.new(1, 0, 0, HEAD_H),
+			BackgroundTransparency = 1,
+		}, LMain)
+
+		local LDot = style(new("Frame", {
+			Size = UDim2.fromOffset(8, 8),
+			Position = UDim2.fromOffset(14, 19),
+			BackgroundColor3 = THEME.Muted,
+			BorderSizePixel = 0,
+		}, LHeader), 4)
+
+		label(LHeader, {
+			Text = "EGG HUNTER HUB",
+			Size = UDim2.new(1, -110, 0, 16),
+			Position = UDim2.fromOffset(30, 7),
+			Font = Enum.Font.GothamBlack,
+			TextSize = 13,
+		})
+		local LSub = label(LHeader, {
+			Text = "Preparando...",
+			Size = UDim2.new(1, -110, 0, 14),
+			Position = UDim2.fromOffset(30, 25),
+			TextSize = 10,
+			Font = Enum.Font.Gotham,
+			TextColor3 = THEME.Cyan,
+		})
+
+		local function flat(parent, text, color, size, pos, textSize)
+			return style(new("TextButton", {
+				Size = size,
+				Position = pos,
+				BackgroundColor3 = color,
+				BorderSizePixel = 0,
+				Text = text,
+				TextColor3 = WHITE,
+				Font = Enum.Font.GothamBold,
+				TextSize = textSize or 11,
+				AutoButtonColor = true,
+			}, parent), 8)
+		end
+
+		local LMin = flat(LHeader, "—", OFF_COLOR, UDim2.fromOffset(28, 28), UDim2.new(1, -66, 0, 9), 14)
+		local LClose = flat(LHeader, "×", THEME.Red, UDim2.fromOffset(28, 28), UDim2.new(1, -34, 0, 9), 16)
+
+		local LBody = new("Frame", {
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(14, HEAD_H + 4),
+			Size = UDim2.new(1, -28, 1, -(HEAD_H + 12)),
+		}, LMain)
+
+		local HopRow = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 30) }, LBody)
+		local HopLabel = label(HopRow, {
+			Text = "Salto automático apagado",
+			Size = UDim2.new(1, -164, 1, 0),
+			TextSize = 11,
+			TextColor3 = THEME.Muted,
+		})
+		local AutoHopBtn = flat(HopRow, "AUTO HOP", OFF_COLOR, UDim2.fromOffset(82, 30), UDim2.new(1, -158, 0, 0), 10)
+		local HopNowBtn = flat(HopRow, "SALTAR", THEME.Accent, UDim2.fromOffset(70, 30), UDim2.new(1, -70, 0, 0), 11)
+
+		local InfoRow = new("Frame", {
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(0, 38),
+			Size = UDim2.new(1, 0, 0, 30),
+		}, LBody)
+		local CountLabel = label(InfoRow, {
+			Text = "",
+			Size = UDim2.new(1, -164, 1, 0),
+			TextSize = 11,
+			TextColor3 = THEME.Muted,
+		})
+		local AutoBtn = flat(InfoRow, "AUTO", OFF_COLOR, UDim2.fromOffset(52, 30), UDim2.new(1, -158, 0, 0), 11)
+		local RefreshBtn = flat(InfoRow, "ACTUALIZAR", THEME.Accent, UDim2.fromOffset(100, 30), UDim2.new(1, -100, 0, 0), 11)
+
+		-- Tamaño: se ajusta a pantallas chicas, sin animaciones
+		local function liteSize()
+			local vp = camera and camera.ViewportSize or Vector2.new(800, 600)
+			local width = math.clamp(vp.X - 24, 280, 330)
+			LMain.Size = UDim2.fromOffset(width, UI.minimized and HEAD_H or FULL_H)
+		end
+		if camera then
+			table.insert(liteConns, camera:GetPropertyChangedSignal("ViewportSize"):Connect(liteSize))
+		end
+		liteSize()
+		makeDraggable(LHeader, LMain)
+
+		-- API pública (misma que el diseño completo; lo que no aplica no hace nada)
+		function UI.alive() return ScreenGui.Parent ~= nil end
+		function UI.setSubtitle(text) LSub.Text = text end
+		function UI.setHop(text, color)
+			HopLabel.Text = text
+			HopLabel.TextColor3 = color or THEME.Muted
+		end
+		function UI.setRefreshing(on) RefreshBtn.Text = on and "CARGANDO..." or "ACTUALIZAR" end
+		function UI.setStats(available, best)
+			CountLabel.Text = tostring(available) .. " disp. • " .. tostring(best)
+		end
+		function UI.setSort() end
+		function UI.setAuto(on)
+			AutoBtn.BackgroundColor3 = on and THEME.Green or OFF_COLOR
+			LDot.BackgroundColor3 = on and THEME.Green or THEME.Muted
+		end
+		function UI.setAutoHop(on)
+			AutoHopBtn.BackgroundColor3 = on and THEME.Purple or OFF_COLOR
+		end
+		function UI.renderCards() end
+		function UI.invalidate() end
+
+		LMin.MouseButton1Click:Connect(function()
+			UI.minimized = not UI.minimized
+			LBody.Visible = not UI.minimized
+			LMin.Text = UI.minimized and "+" or "—"
+			liteSize()
+			if UI.onMinimize then UI.onMinimize(UI.minimized) end
+		end)
+		LClose.MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
+		RefreshBtn.MouseButton1Click:Connect(function() if UI.onRefresh then UI.onRefresh() end end)
+		AutoBtn.MouseButton1Click:Connect(function() if UI.onAuto then UI.onAuto() end end)
+		AutoHopBtn.MouseButton1Click:Connect(function() if UI.onAutoHop then UI.onAutoHop() end end)
+		HopNowBtn.MouseButton1Click:Connect(function() if UI.onHopNow then UI.onHopNow() end end)
+
+		ScreenGui.Destroying:Connect(function()
+			for _, c in ipairs(liteConns) do c:Disconnect() end
+		end)
+
+		return UI
+	end
 
 	local conns = {}
 
@@ -511,30 +711,7 @@ return function(opts)
 	end
 	applySize()
 
-	do
-		local dragging, dragStart, startPos
-
-		Header.InputBegan:Connect(function(input)
-			local t = input.UserInputType
-			if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
-				dragging, dragStart, startPos = true, input.Position, Main.Position
-				input.Changed:Connect(function()
-					if input.UserInputState == Enum.UserInputState.End then dragging = false end
-				end)
-			end
-		end)
-
-		table.insert(conns, UserInputService.InputChanged:Connect(function(input)
-			local t = input.UserInputType
-			if dragging and (t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.Touch) then
-				local delta = input.Position - dragStart
-				Main.Position = UDim2.new(
-					startPos.X.Scale, startPos.X.Offset + delta.X,
-					startPos.Y.Scale, startPos.Y.Offset + delta.Y
-				)
-			end
-		end))
-	end
+	makeDraggable(Header, Main)
 
 	--==================================================
 	-- TARJETAS REUTILIZABLES

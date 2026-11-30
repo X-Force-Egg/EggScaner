@@ -9,6 +9,10 @@
       - Arranque desde autoexec más fiable: si una copia falla, la otra ya no se queda cancelada;
         reintenta la descarga del diseño en vez de rendirse; espera a PlayerGui; guarda una copia
         de respaldo en workspace (EggHunterHub.lua) la primera vez.
+      - Registro de arranque en EggHunterHub_boot.log (workspace): ahí queda escrito cuándo arrancó,
+        qué ejecutor/funciones tiene y, si el script se cae, el error exacto. No hace falta consola.
+      - Modo lite de la interfaz (C.UI_LITE = true): panel compacto, sin tarjetas ni animaciones.
+        Usa el EggHunterHub_UI.lua nuevo; con C.UI_LITE = false vuelve el diseño completo.
       - Saltos más calmados (MIN_TELEPORT_GAP 4->8, retrasos un poco mayores): saltar cada ~5 s
         provoca "Flooded" (772) y Roblox termina cortando la conexión.
 
@@ -51,6 +55,33 @@
         - La clave del radar puede ir en el archivo EggHunterHub_key.txt (workspace) en vez de en el código.
 ]]
 
+-- Registro de arranque: consola (F9) + archivo workspace/EggHunterHub_boot.log
+local function __log(msg)
+	print("[EggHunter] " .. tostring(msg))
+	if type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function" then
+		pcall(function()
+			local old = isfile("EggHunterHub_boot.log") and readfile("EggHunterHub_boot.log") or ""
+			if #old > 12000 then old = old:sub(-6000) end
+			writefile("EggHunterHub_boot.log", old .. os.date("%Y-%m-%d %H:%M:%S") .. " | " .. tostring(msg) .. "\n")
+		end)
+	end
+end
+
+do
+	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
+	__log(string.format("v4.2 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
+		tostring(game:IsLoaded()), tostring(game.PlaceId),
+		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
+			or (type(syn) == "table" and type(syn.queue_on_teleport) == "function")),
+		tostring(type(writefile) == "function"),
+		tostring(type(request) == "function" or type(http_request) == "function"
+			or (type(syn) == "table" and type(syn.request) == "function")
+			or (type(http) == "table" and type(http.request) == "function"))))
+end
+
+local __ok, __err = xpcall(function()
+
 -- Espera a que el juego cargue (importante cuando corre desde autoexec)
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -75,13 +106,13 @@ do
 	if type(prev) == "number" and os.clock() - prev >= 0 and os.clock() - prev < 8 then
 		-- Otra copia (autoexec / queue_on_teleport) está arrancando: espero a ver si le sale bien.
 		-- Antes esta copia se cancelaba sin más, y si la primera fallaba no arrancaba ninguna.
-		print("[EggHunter] Hay otra copia arrancando, espero a ver si le sale bien...")
+		__log("Hay otra copia arrancando, espero a ver si le sale bien...")
 		task.wait(15)
 		if _G.EggHunterInstance ~= nil then
-			print("[EggHunter] La otra copia ya está corriendo, esta se cancela.")
+			__log("La otra copia ya está corriendo, esta se cancela.")
 			return
 		end
-		print("[EggHunter] La otra copia no llegó a arrancar, sigo yo.")
+		__log("La otra copia no llegó a arrancar, sigo yo.")
 	end
 	_G.EggHunterBootAt = os.clock()
 end
@@ -89,7 +120,7 @@ end
 -- Si el arranque falla, libera la guardia para que otra copia (o un reintento) pueda arrancar
 local function abortBoot(reason)
 	_G.EggHunterBootAt = nil
-	print("[EggHunter] No arranca: " .. tostring(reason))
+	__log("No arranca: " .. tostring(reason))
 end
 
 -- En autoexec temprano PlayerGui puede no existir todavía
@@ -141,6 +172,7 @@ C.FPS_CAP = 20                 -- límite de FPS en bajo consumo (si tu ejecutor
 
 -- Rendimiento de UI
 C.MAX_CARDS = 10
+C.UI_LITE = true                -- true = panel compacto y liviano (sin tarjetas); false = diseño completo con tarjetas
 C.ANIMATE_BORDER = false
 C.BORDER_FPS = 12
 
@@ -419,6 +451,8 @@ if not buildUI then
 	return
 end
 
+__log("diseño cargado, armando la interfaz")
+
 -- Copia de respaldo del propio script en workspace (para que el autoexec/queue tenga con qué arrancar si GitHub falla)
 if canFile and C.SCRIPT_URL ~= "" then
 	task.spawn(function()
@@ -436,6 +470,7 @@ for i, s in ipairs(SORTS) do sortTitles[i] = s.title end
 
 local UI = buildUI({
 	maxCards = C.MAX_CARDS,
+	lite = C.UI_LITE,
 	animateBorder = C.ANIMATE_BORDER,
 	borderFps = C.BORDER_FPS,
 	sortTitles = sortTitles,
@@ -701,7 +736,7 @@ local function render()
 	)
 	UI.setSort(sortIndex)
 
-	if UI.minimized then return end
+	if UI.minimized or UI.lite then return end -- en modo lite no hay tarjetas: me ahorro ordenar y dibujar
 
 	local sorted = table.clone(eggs)
 	table.sort(sorted, SORTS[sortIndex].compare)
@@ -2330,6 +2365,13 @@ task.delay(0.8, loadEggs)
 -- así el primer salto no tiene que esperar a Roblox.
 if state.autoHop then task.delay(1.5, prefetchList) end
 
-print(string.format("[EggHunter] v%s listo • autoHop=%s • bajo consumo=%s • lista vía Worker=%s • latido=%s • placeId=%s",
+__log(string.format("v%s LISTO • autoHop=%s • bajo consumo=%s • lista vía Worker=%s • latido=%s • placeId=%s",
 	C.VERSION, tostring(state.autoHop), tostring(C.LOW_POWER_MODE),
 	tostring(C.WORKER_SERVERS and C.RELAY_CONFIGURED), tostring(heartbeatOn), tostring(game.PlaceId)))
+
+end, function(e) return debug.traceback(tostring(e), 2) end)
+
+if not __ok then
+	__log("ERROR FATAL: el script se cayó:\n" .. tostring(__err))
+	_G.EggHunterBootAt = nil
+end
