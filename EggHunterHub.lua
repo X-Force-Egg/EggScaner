@@ -1,5 +1,16 @@
 --[[
-    EGG HUNTER HUB v4.3 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+    EGG HUNTER HUB v4.4 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+
+    NOVEDADES v4.4 (todo se actualiza solo, y si una versión sale mala se vuelve a la última buena):
+      - El archivo de autoexec ahora es un LANZADOR: si existe la copia local (workspace/EggHunterHub.lua,
+        la que se actualiza sola desde GitHub) corre esa; solo usa su propio contenido si no hay copia local.
+        Así el autoexec ya no se queda viejo tras un kick o reinicio.
+      - El diseño (EggHunterHub_UI.lua) también se revisa en GitHub una vez por salto, en segundo plano:
+        si hay uno nuevo que compile lo guarda para el siguiente salto, igual que el script.
+      - Marcha atrás: cuando una versión arranca bien se guarda como "última buena"
+        (EggHunterHub.good.lua / EggHunterHub_UI.good.lua). Si una versión nueva truena, vuelve a la última buena.
+      - Primera vez con esta versión: copia este archivo a workspace como EggHunterHub.lua (o bórralo y deja
+        que lo baje de GitHub) para que el lanzador no use una copia local vieja.
 
     NOVEDADES v4.3 (el bot ya no se queda muerto tras un rato de saltos):
       - Arranque tras cada salto a prueba de fallos: las descargas tienen tiempo límite, solo se usa/guarda
@@ -70,6 +81,26 @@
         - La clave del radar puede ir en el archivo EggHunterHub_key.txt (workspace) en vez de en el código.
 ]]
 
+-- LANZADOR (v4.4): el autoexec nunca se queda viejo. Si ya hay una copia local en workspace
+-- (EggHunterHub.lua, la que se actualiza sola desde GitHub) se corre esa y esta copia se retira.
+-- Si no hay copia local (primera vez) o está dañada, sigue con este mismo archivo.
+-- Cuando el script lo arranca el código encolado (queue_on_teleport), este paso se salta (_G.EggHunterLocalRun).
+if not _G.EggHunterLocalRun
+	and type(isfile) == "function" and type(readfile) == "function" and type(loadstring) == "function" then
+	local okL, fnL = pcall(function()
+		if not isfile("EggHunterHub.lua") then return nil end
+		local srcL = readfile("EggHunterHub.lua")
+		if type(srcL) ~= "string" or #srcL < 5000 then return nil end
+		return loadstring(srcL)
+	end)
+	if okL and type(fnL) == "function" then
+		_G.EggHunterLocalRun = true
+		local okR, errR = pcall(fnL)
+		if okR then return end
+		warn("[EggHunter] la copia local falló al arrancar, sigo con este archivo: " .. tostring(errR))
+	end
+end
+
 -- Registro de arranque: consola (F9) + archivo workspace/EggHunterHub_boot.log
 local function __log(msg)
 	print("[EggHunter] " .. tostring(msg))
@@ -84,7 +115,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v4.3 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v4.4 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -249,7 +280,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido (v4.1)
-C.VERSION = "4.3"
+C.VERSION = "4.4"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
@@ -441,9 +472,11 @@ local function compile(src)
 	return ok and fn or nil
 end
 
-local function readLocal()
+local GOOD = "EggHunterHub.good.lua" -- la última versión que llegó a arrancar bien
+
+local function readFileFn(name)
 	if not files then return nil end
-	local okR, src = pcall(function() return isfile(CACHE) and readfile(CACHE) or nil end)
+	local okR, src = pcall(function() return isfile(name) and readfile(name) or nil end)
 	if not okR then return nil end
 	local fn = compile(src)
 	if fn then return fn, src end
@@ -466,22 +499,42 @@ local function checkUpdate(current)
 	end)
 end
 
+-- Ya viene del código encolado: el lanzador del autoexec no vuelve a buscar la copia local
+_G.EggHunterLocalRun = true
+
 for attempt = 1, 20 do
 	if _G.EggHunterInstance ~= nil then break end
-	local fn, src = readLocal()
+	local fn, src, usedGood
+	-- si la copia local ya falló un par de veces, alterna con la última que funcionó
+	if attempt >= 3 and math.fmod(attempt, 2) == 1 then
+		fn, src = readFileFn(GOOD)
+		usedGood = fn ~= nil
+	end
 	if not fn then
-		-- todavía no hay copia local (o está dañada): se descarga una vez y se guarda
-		local net = httpGet(url, 12)
-		fn = compile(net)
-		if fn and files then pcall(writefile, CACHE, net) end
-	else
-		checkUpdate(src)
+		fn, src = readFileFn(CACHE)
+		if fn then
+			checkUpdate(src)
+		else
+			-- todavía no hay copia local (o está dañada): se descarga una vez y se guarda
+			local net = httpGet(url, 12)
+			fn = compile(net)
+			src = net
+			if fn and files then pcall(writefile, CACHE, net) end
+		end
 	end
 	if fn then
 		local ok, err = pcall(fn)
 		if not ok then warn("[EggHunter] el arranque falló: " .. tostring(err)) end
 		task.wait(20)
-		if _G.EggHunterInstance ~= nil then break end
+		if _G.EggHunterInstance ~= nil then
+			-- arrancó bien: esta versión pasa a ser la "última buena"
+			if files and src and not usedGood then
+				pcall(function()
+					if not (isfile(GOOD) and readfile(GOOD) == src) then writefile(GOOD, src) end
+				end)
+			end
+			break
+		end
 	end
 	task.wait(math.min(attempt * 5, 30))
 end
@@ -555,6 +608,26 @@ end
 
 __log("diseño cargado, armando la interfaz")
 
+-- Revisa si hay un diseño (UI) nuevo en GitHub, igual que con el script: una vez por salto, en segundo plano.
+-- Solo se guarda si compila y devuelve la función del diseño; se usa desde el próximo salto.
+H.UI_GOOD = "EggHunterHub_UI.good.lua" -- el último diseño que se armó bien
+if canFile and not _G.EggHunterUiChecked then
+	_G.EggHunterUiChecked = true
+	task.spawn(function()
+		pcall(function()
+			task.wait(8)
+			local src = fetchText(C.BASE_URL .. C.UI_FILE, 3)
+			if type(src) ~= "string" or #src < 500 or type(loadstring) ~= "function" then return end
+			local fn = loadstring(src)
+			if not fn then return end
+			local okM, res = pcall(fn)
+			if not (okM and type(res) == "function") then return end
+			local old = isfile(C.UI_FILE) and readfile(C.UI_FILE) or nil
+			if src ~= old then writefile(C.UI_FILE, src) end
+		end)
+	end)
+end
+
 -- Revisa si hay una versión nueva en GitHub (una vez por salto, en segundo plano). Si la hay, la guarda en
 -- workspace para el próximo salto; este sigue con lo que ya está corriendo.
 if canFile and C.SCRIPT_URL ~= "" and not _G.EggHunterUpdChecked then
@@ -574,13 +647,42 @@ local sortTitles = {}
 for i, s in ipairs(SORTS) do sortTitles[i] = s.title end
 
 -- La interfaz va envuelta: si un método de la UI falla, la lógica (escaneo, avisos, saltos) sigue en vez de caerse con ella.
-H.ui = buildUI({
-	maxCards = C.MAX_CARDS,
-	lite = C.UI_LITE,
-	animateBorder = C.ANIMATE_BORDER,
-	borderFps = C.BORDER_FPS,
-	sortTitles = sortTitles,
-})
+do
+	local uiOpts = {
+		maxCards = C.MAX_CARDS,
+		lite = C.UI_LITE,
+		animateBorder = C.ANIMATE_BORDER,
+		borderFps = C.BORDER_FPS,
+		sortTitles = sortTitles,
+	}
+	local okUI, uiRes = pcall(buildUI, uiOpts)
+	if not okUI and canFile then
+		-- El diseño (a lo mejor recién actualizado) truena al armarse: vuelve al último que funcionó
+		warn("[EggHunter] El diseño falló al armarse (" .. tostring(uiRes) .. "), pruebo el último que funcionó")
+		pcall(function()
+			if not isfile(H.UI_GOOD) then return end
+			local srcG = readfile(H.UI_GOOD)
+			local fnG = type(srcG) == "string" and type(loadstring) == "function" and loadstring(srcG)
+			if not fnG then return end
+			local okM, builder = pcall(fnG)
+			if not (okM and type(builder) == "function") then return end
+			local okB, resB = pcall(builder, uiOpts)
+			if okB then
+				okUI, uiRes = true, resB
+				writefile(C.UI_FILE, srcG) -- el bueno vuelve a ser el principal
+			end
+		end)
+	end
+	if not okUI then error(uiRes, 0) end -- lo atrapa __run y reintenta
+	H.ui = uiRes
+	-- este diseño funcionó: queda como "último bueno"
+	if canFile then
+		pcall(function()
+			local cur = isfile(C.UI_FILE) and readfile(C.UI_FILE) or nil
+			if cur and (not isfile(H.UI_GOOD) or readfile(H.UI_GOOD) ~= cur) then writefile(H.UI_GOOD, cur) end
+		end)
+	end
+end
 pcall(function() H.ui.Gui.ResetOnSpawn = false end) -- que reaparecer el personaje no destruya la ventana
 H.uiWrapped, H.uiWarned = {}, {}
 local UI = setmetatable({}, {
