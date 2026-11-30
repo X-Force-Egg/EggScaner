@@ -1,5 +1,5 @@
 --[[
-    EGG HUNTER HUB v4.1 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+    EGG HUNTER HUB v4.0 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
 
     INSTALACIÓN:
       1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
@@ -7,15 +7,6 @@
       3) Sube este mismo archivo a tu GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
          Si tu ejecutor lo permite, también copia una vez este archivo a workspace como
          "EggHunterHub.lua": sirve de respaldo si GitHub falla justo al saltar.
-
-    NOVEDADES v4.1 (multi-bot + descanso ligero) - requiere Worker v9.7 o más nuevo:
-      - La lista de servidores la pide el WORKER una sola vez y la reparte a todos los bots
-        (C.WORKER_SERVERS). Así los bots dejan de pelear por el límite (429) de Roblox al saltar.
-        Si el Worker no puede, el bot pregunta a Roblox directo (C.WORKER_FALLBACK).
-      - Latido: cada bot avisa "sigo vivo" al Worker (C.HEARTBEAT). El panel de administrador muestra
-        cuántos hay activos / descansando / atascados / caídos y te llega un aviso push si uno se cae.
-      - Descanso ligero: mientras descansa escanea más lento (C.REST_SCAN_SECONDS), la UI se actualiza
-        cada pocos segundos, el latido se espacia y pide la lista de servidores justo antes de despertar.
 
     NOVEDADES v4.0 (estabilidad + autoexec + rendimiento):
       AUTOEXEC / NO SE TRABA
@@ -168,20 +159,6 @@ C.DRY_MIN_EGGS = 10
 C.DRY_LOAD_GRACE = 12
 C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
-
--- Worker compartido (v4.1)
-C.VERSION = "4.1"
-C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
-C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
-C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
-C.HEARTBEAT_SECONDS = 60       -- el Worker puede cambiarlo; esto es solo el valor inicial
-
--- Descanso ligero (v4.1): cuando ya no hay nada que buscar hasta la próxima renovación
-C.REST_SCAN_SECONDS = 12       -- escaneo más lento mientras descansa
-C.REST_WAKE_BEFORE = 20        -- vuelve al ritmo normal estos segundos antes de la renovación
-C.REST_UI_STEP = 5             -- el contador del descanso se actualiza cada tantos segundos
-C.REST_PREFETCH_BEFORE = 15    -- pide la lista de servidores estos segundos antes de despertar
-C.HEARTBEAT_REST_SECONDS = 90  -- latido más espaciado mientras descansa
 
 -- Claim Multi-Bot
 C.CLAIM_ENABLED = true
@@ -581,10 +558,6 @@ local invoking = false
 local scanDelay = C.ARRIVAL_SCAN_DELAY
 local failStreak = 0
 local goodScans = 0 -- escaneos buenos desde que entré a este servidor
-
--- Modo actual del bot (para el latido y para el descanso ligero)
-local botMode = "hunting"  -- idle | hopping | hunting | calibrating | resting | holding
-local restMode = false     -- true = descansando y todavía falta para la renovación
 
 local lastScanMsg = "Preparando..."
 local radarStatus, radarStatusUntil = "", 0
@@ -1404,68 +1377,7 @@ local function usable(s)
 	return n <= C.MAX_PLAYERS_HARD and (s.maxPlayers or 0) - n >= C.MIN_FREE_SLOTS
 end
 
--- Pide la lista al Worker (una sola consulta a Roblox para todos los bots).
--- Devuelve: lista | nil, error, reintentarEn
-local workerListOn = true
-local warnedWorkerList = false
-local function fetchServersFromWorker()
-	local res = safeRequest({
-		Url = C.RELAY_URL .. "/api/servers",
-		Method = "POST",
-		Headers = { ["Content-Type"] = "application/json" },
-		Body = HttpService:JSONEncode({
-			key = C.RELAY_KEY,
-			botId = BOT_ID,
-			placeId = tostring(game.PlaceId),
-			sort = sortFlip and "Desc" or "Asc",
-			maxPlaying = C.MAX_PLAYERS_HARD,
-		}),
-	}, 15)
-	if not res then return nil, "sin respuesta del Worker" end
-
-	local code = res.StatusCode or 0
-	if code == 404 or code == 405 then
-		workerListOn = false
-		print("[EggHunter] Worker sin /api/servers → lista directa de Roblox")
-		return nil, "off"
-	end
-
-	local okJ, data = pcall(function() return HttpService:JSONDecode(res.Body) end)
-	if not okJ or type(data) ~= "table" then data = {} end
-
-	if code == 503 then
-		-- Roblox limitó al Worker y no hay lista guardada reciente
-		return nil, "limit", tonumber(data.retryIn)
-	end
-	if code == 429 then return nil, "limit", 10 end
-	if code ~= 200 or type(data.servers) ~= "table" then
-		return nil, "Worker respondió " .. tostring(code)
-	end
-
-	local list = {}
-	for _, s in ipairs(data.servers) do
-		if type(s) == "table" and type(s[1]) == "string" then
-			local item = { id = s[1], playing = tonumber(s[2]) or 0, maxPlayers = tonumber(s[3]) or 0 }
-			if usable(item) then list[#list + 1] = item end
-		end
-	end
-	if not warnedWorkerList then
-		warnedWorkerList = true
-		print(string.format("[EggHunter] Lista de servidores vía Worker (%d libres de %s)", #list, tostring(data.total)))
-	end
-	return list
-end
-
 local function fetchServers()
-	if C.WORKER_SERVERS and workerListOn and C.RELAY_CONFIGURED and httpRequest then
-		local wlist, werr, wretry = fetchServersFromWorker()
-		if wlist then return wlist end
-		if werr ~= "off" and not C.WORKER_FALLBACK then
-			return {}, werr, wretry
-		end
-		-- el Worker no pudo: se intenta directo con Roblox (otra IP, otro límite)
-	end
-
 	local list, cursor, good = {}, nil, 0
 	for _ = 1, C.HOP_PAGES do
 		local url = string.format(
@@ -1945,17 +1857,10 @@ local function huntTick()
 		warn("[EggHunter] el salto se atascó buscando servidor: lo reinicio")
 	end
 
-	if not state.autoHop then
-		botMode, restMode = "idle", false
+	if not (state.autoHop and not hopping and os.clock() >= hopRetryAt) then
 		hopAt, hopCap = nil, nil
 		return
 	end
-	if hopping or os.clock() < hopRetryAt then
-		botMode, restMode = "hopping", false
-		hopAt, hopCap = nil, nil
-		return
-	end
-	botMode, restMode = "hunting", false
 
 	local ready = scannedOnce or (os.clock() - huntStartedAt) > C.SCAN_TIMEOUT
 	local phase = cyclePhase()
@@ -2038,22 +1943,13 @@ local function huntTick()
 
 	elseif calibrating then
 		hopAt, hopCap = nil, nil
-		botMode = "calibrating"
 		setHop(string.format("Calibrando ciclo: %d/3 renovaciones vistas", math.min(#cycleSamples, 3)), THEME.Cyan)
 
 	elseif stale then
 		hopAt, hopCap = nil, nil
 		dryCount = 0
-		botMode = "resting"
-		local remain = math.max(0, math.ceil(C.CYCLE_SECONDS - phase))
-		-- Descanso ligero: escanea lento hasta poco antes de la renovación
-		restMode = remain > C.REST_WAKE_BEFORE
-		-- Justo antes de despertar pide la lista (el Worker la reparte desde su caché compartida)
-		if remain <= C.REST_PREFETCH_BEFORE then prefetchList() end
-		-- El contador solo cambia cada REST_UI_STEP segundos: menos trabajo para la UI
-		local shown = math.ceil(remain / C.REST_UI_STEP) * C.REST_UI_STEP
 		setHop(string.format(foundCycle and "Descansando: nuevos huevos en %ds"
-			or "Sin raros este ciclo: espero el reinicio en %ds", shown), THEME.Gold)
+			or "Sin raros este ciclo: espero el reinicio en %ds", math.ceil(C.CYCLE_SECONDS - phase)), THEME.Gold)
 
 	elseif rareConfirmed or dryConfirmed then
 		local filling, fillN = fillStatus()
@@ -2064,7 +1960,6 @@ local function huntTick()
 			setHop(string.format("Esperando huevos nuevos: %d/%d", fillN or 0, C.EXPECTED_EGGS), THEME.Cyan)
 		elseif rareConfirmed and C.HOLD_IF_ALONE and #Players:GetPlayers() <= 1 then
 			hopAt, hopCap = nil, nil
-			botMode = "holding"
 			setHop("¡Raro aquí! Estoy solo: me quedo para que el link siga vivo", THEME.Gold)
 		else
 			if not hopAt then
@@ -2148,82 +2043,13 @@ end
 
 task.spawn(function()
 	while UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
-		local wait = scanDelay
-		-- Descansando: no hay nada que buscar hasta la renovación, se escanea más espaciado
-		if restMode and failStreak == 0 and wait < C.REST_SCAN_SECONDS then wait = C.REST_SCAN_SECONDS end
-		task.wait(wait)
+		task.wait(scanDelay)
 		if autoRefresh then
 			local ok, err = pcall(loadEggs)
 			if not ok then warn("[EggHunter] error al lanzar el escaneo:", err) end
 		end
 	end
 end)
-
---==================================================
--- LATIDO AL WORKER (panel de bots y alertas del administrador)
---==================================================
-local heartbeatOn = C.HEARTBEAT and C.RELAY_CONFIGURED and httpRequest ~= nil
-local warnedHeartbeat403 = false
-
--- Devuelve: ok, código, segundos hasta el próximo latido (según el Worker)
-local function sendHeartbeat()
-	local res = safeRequest({
-		Url = C.RELAY_URL .. "/api/bot/heartbeat",
-		Method = "POST",
-		Headers = { ["Content-Type"] = "application/json" },
-		Body = HttpService:JSONEncode({
-			key = C.RELAY_KEY,
-			botId = BOT_ID,
-			name = LocalPlayer.Name,
-			jobId = game.JobId,
-			placeId = tostring(game.PlaceId),
-			players = #Players:GetPlayers(),
-			maxPlayers = Players.MaxPlayers,
-			mode = botMode,
-			label = lastHopText or "",
-			autoHop = state.autoHop == true,
-			eggs = #eggs,
-			version = C.VERSION,
-		}),
-	}, 10)
-	if not res then return false, 0 end
-	local code = res.StatusCode or 0
-	if code ~= 200 then return false, code end
-	local okJ, data = pcall(function() return HttpService:JSONDecode(res.Body) end)
-	return true, code, okJ and type(data) == "table" and tonumber(data.next) or nil
-end
-
-if heartbeatOn then
-	task.spawn(function()
-		task.wait(4) -- que el primer latido ya lleve el estado real de este servidor
-		local fails = 0
-		while UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
-			local okRun, ok, code, nextSec = pcall(sendHeartbeat)
-			local delay = C.HEARTBEAT_SECONDS
-
-			if okRun and ok then
-				fails = 0
-				if nextSec then delay = math.clamp(nextSec, 30, 180) end
-			elseif okRun and (code == 404 or code == 405) then
-				print("[EggHunter] Worker sin /api/bot/heartbeat → latido desactivado")
-				break
-			elseif okRun and code == 403 then
-				if not warnedHeartbeat403 then
-					warnedHeartbeat403 = true
-					warn("[EggHunter] Latido rechazado (403): revisa que la clave esté en ALLOWED_KEYS del Worker")
-				end
-				delay = 300
-			else
-				fails += 1
-				delay = math.min(15 * fails, 120)
-			end
-
-			-- Descansando no hace falta avisar tan seguido
-			if botMode == "resting" and delay < C.HEARTBEAT_REST_SECONDS then delay = C.HEARTBEAT_REST_SECONDS end
-			task.wait(delay)
-		end
-	end)
-end
 
 UI.Gui.Destroying:Connect(function()
 	for _, c in ipairs(connections) do c:Disconnect() end
@@ -2246,6 +2072,5 @@ task.delay(0.8, loadEggs)
 -- así el primer salto no tiene que esperar a Roblox.
 if state.autoHop then task.delay(1.5, prefetchList) end
 
-print(string.format("[EggHunter] v%s listo • autoHop=%s • bajo consumo=%s • lista vía Worker=%s • latido=%s • placeId=%s",
-	C.VERSION, tostring(state.autoHop), tostring(C.LOW_POWER_MODE),
-	tostring(C.WORKER_SERVERS and C.RELAY_CONFIGURED), tostring(heartbeatOn), tostring(game.PlaceId)))
+print(string.format("[EggHunter] v4.0 listo • autoHop=%s • bajo consumo=%s • placeId=%s",
+	tostring(state.autoHop), tostring(C.LOW_POWER_MODE), tostring(game.PlaceId)))
