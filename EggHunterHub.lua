@@ -1,5 +1,20 @@
 --[[
-    EGG HUNTER HUB v4.2 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+    EGG HUNTER HUB v4.3 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+
+    NOVEDADES v4.3 (el bot ya no se queda muerto tras un rato de saltos):
+      - Arranque tras cada salto a prueba de fallos: las descargas tienen tiempo límite, solo se usa/guarda
+        un script que compile (una página de error ya no daña la copia de respaldo) y, si algo falla al
+        arrancar, reintenta en vez de quedarse sin correr. Antes un solo fallo dejaba al bot muerto.
+      - Archivo de estado propio por cuenta (EggHunterHub_state_<UserId>.json): varios clientes ya no se pisan
+        el mismo archivo (un JSON dañado dejaba el salto automático apagado). Migra solo desde el archivo
+        antiguo y, si un archivo se daña, rescata el salto automático.
+      - Nunca se queda más de MAX_STAY_SECONDS (15 min) en el mismo servidor, ni calibrando más de
+        CALIBRATION_MAX_STAY (7 min) seguidos: lo calibrado se guarda y sigue en otro servidor.
+      - Cada salto arranca con la copia LOCAL (workspace/EggHunterHub.lua) y revisa GitHub en segundo plano:
+        si hay una versión nueva y compila, la guarda para el siguiente salto y este sigue con la local.
+        Solo descarga primero si todavía no existe copia local.
+      - Un error de la interfaz ya no tumba la lógica (escaneo, avisos, saltos).
+      - Menos trabajo por escaneo: el seguimiento de renovaciones solo corre mientras calibra.
 
     NOVEDADES v4.2 (menos desconexiones):
       - Reconexión más completa: además del cartel de error, detecta el error por GuiService y
@@ -69,7 +84,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v4.2 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v4.3 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -80,7 +95,9 @@ do
 			or (type(http) == "table" and type(http.request) == "function"))))
 end
 
-local __ok, __err = xpcall(function()
+local function __main()
+
+local H = {}   -- ayudas (una sola variable local para no pasar el límite de 200 del bloque)
 
 -- Espera a que el juego cargue (importante cuando corre desde autoexec)
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -217,7 +234,10 @@ C.TELEPORT_WAIT = 45
 C.BAD_SERVER_TTL = 900
 C.HOP_MODE = "list"
 C.FAILS_BEFORE_RANDOM = 3
-C.SAVE_FILE = "EggHunterHub_state.json"
+C.LEGACY_SAVE_FILE = "EggHunterHub_state.json"                 -- archivo antiguo (compartido): solo se lee para migrar
+C.SAVE_FILE = "EggHunterHub_state_" .. BOT_ID .. ".json"       -- un archivo por cuenta
+C.MAX_STAY_SECONDS = 900       -- red de seguridad: nunca más de esto en el mismo servidor
+C.CALIBRATION_MAX_STAY = 420   -- calibrando: máximo en un servidor; luego sigue en otro (las muestras se guardan)
 
 -- Salto cuando NO hay raro (true = sigue buscando en otros servidores durante la ventana)
 C.HOP_WHEN_DRY = true
@@ -229,7 +249,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido (v4.1)
-C.VERSION = "4.2"
+C.VERSION = "4.3"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
@@ -338,11 +358,24 @@ local function safeRequest(opts, timeout)
 	return nil
 end
 
+-- game:HttpGet no tiene tiempo límite: una conexión colgada dejaba el arranque congelado para siempre
+function H.httpGet(url, timeout)
+	local done, body = false, nil
+	task.spawn(function()
+		local ok, res = pcall(function() return game:HttpGet(url) end)
+		if ok and type(res) == "string" then body = res end
+		done = true
+	end)
+	local waited = 0
+	while not done and waited < timeout do waited += task.wait(0.2) end
+	return body
+end
+
 -- Descarga de texto con reintentos
 local function fetchText(url, tries)
 	for i = 1, tries or 4 do
-		local ok, res = pcall(function() return game:HttpGet(url) end)
-		if ok and type(res) == "string" and #res > 20 then return res end
+		local res = H.httpGet(url, C.HTTP_TIMEOUT)
+		if res and #res > 20 then return res end
 		task.wait(math.min(i, 3))
 	end
 	return nil
@@ -382,25 +415,75 @@ local function loadModule(file, expectType)
 end
 
 -- Cola el script para el próximo teletransporte (kick, reinicio, salto...). Idempotente.
+-- Es lo que revive al bot en cada servidor nuevo, así que no puede rendirse: descarga con tiempo límite,
+-- solo acepta un script que compile, cae al respaldo local y sigue reintentando varios minutos.
 local QUEUE_CODE = string.format([[
 local url = %q
-local src
-for i = 1, 6 do
-	local ok, res = pcall(function() return game:HttpGet(url) end)
-	if ok and type(res) == "string" and #res > 200 then
-		src = res
-		if type(writefile) == "function" then pcall(writefile, "EggHunterHub.lua", res) end
-		break
+local CACHE = "EggHunterHub.lua"
+local files = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local function httpGet(u, timeout)
+	local done, body = false, nil
+	task.spawn(function()
+		local ok, res = pcall(function() return game:HttpGet(u) end)
+		if ok and type(res) == "string" then body = res end
+		done = true
+	end)
+	local waited = 0
+	while not done and waited < timeout do waited = waited + task.wait(0.2) end
+	return body
+end
+
+local function compile(src)
+	if type(src) ~= "string" or #src < 5000 or type(loadstring) ~= "function" then return nil end
+	local ok, fn = pcall(loadstring, src)
+	return ok and fn or nil
+end
+
+local function readLocal()
+	if not files then return nil end
+	local okR, src = pcall(function() return isfile(CACHE) and readfile(CACHE) or nil end)
+	if not okR then return nil end
+	local fn = compile(src)
+	if fn then return fn, src end
+	return nil
+end
+
+-- Revisa GitHub sin frenar el arranque: si hay una versión distinta que compile, la guarda para el próximo salto
+local function checkUpdate(current)
+	if _G.EggHunterUpdChecked then return end
+	_G.EggHunterUpdChecked = true
+	task.spawn(function()
+		for i = 1, 3 do
+			local src = httpGet(url, 12)
+			if compile(src) then
+				if files and src ~= current then pcall(writefile, CACHE, src) end
+				return
+			end
+			task.wait(i * 2)
+		end
+	end)
+end
+
+for attempt = 1, 20 do
+	if _G.EggHunterInstance ~= nil then break end
+	local fn, src = readLocal()
+	if not fn then
+		-- todavía no hay copia local (o está dañada): se descarga una vez y se guarda
+		local net = httpGet(url, 12)
+		fn = compile(net)
+		if fn and files then pcall(writefile, CACHE, net) end
+	else
+		checkUpdate(src)
 	end
-	task.wait(i)
-end
-if not src and type(isfile) == "function" and type(readfile) == "function" and isfile("EggHunterHub.lua") then
-	local ok, res = pcall(readfile, "EggHunterHub.lua")
-	if ok then src = res end
-end
-if src then
-	local fn = loadstring(src)
-	if fn then fn() end
+	if fn then
+		local ok, err = pcall(fn)
+		if not ok then warn("[EggHunter] el arranque falló: " .. tostring(err)) end
+		task.wait(20)
+		if _G.EggHunterInstance ~= nil then break end
+	end
+	task.wait(math.min(attempt * 5, 30))
 end
 ]], C.SCRIPT_URL)
 
@@ -411,15 +494,34 @@ local function ensureQueued()
 end
 ensureQueued()
 
+-- Lee el estado: primero el archivo de esta cuenta y, si no existe, el antiguo (migración).
+-- Si el JSON está dañado (dos clientes escribiendo a la vez, corte al teletransportar) rescata lo básico
+-- en vez de arrancar con el salto automático apagado.
+function H.readState()
+	if not canFile then return nil end
+	local salvaged
+	for _, f in ipairs({ C.SAVE_FILE, C.LEGACY_SAVE_FILE }) do
+		local okR, raw = pcall(function() return isfile(f) and readfile(f) or nil end)
+		if okR and type(raw) == "string" and #raw > 2 then
+			local okJ, d = pcall(function() return HttpService:JSONDecode(raw) end)
+			if okJ and type(d) == "table" then return d end
+			if not salvaged then
+				salvaged = { autoHop = raw:find('"autoHop"%s*:%s*true') ~= nil }
+				local pid = raw:match('"placeId"%s*:%s*(%d+)')
+				if pid then salvaged.placeId = tonumber(pid) end
+			end
+		end
+	end
+	return salvaged
+end
+
 -- No correr en otros juegos (si el autoexec está activo en todos): usa PLACE_ID o el PlaceId aprendido
 do
 	local savedPlace
 	if canFile then
 		pcall(function()
-			if isfile(C.SAVE_FILE) then
-				local d = HttpService:JSONDecode(readfile(C.SAVE_FILE))
-				if type(d) == "table" and type(d.placeId) == "number" then savedPlace = d.placeId end
-			end
+			local d = H.readState()
+			if type(d) == "table" and type(d.placeId) == "number" then savedPlace = d.placeId end
 		end)
 	end
 	local want = (C.PLACE_ID ~= 0) and C.PLACE_ID or savedPlace
@@ -448,19 +550,22 @@ end
 if not buildUI then
 	warn("[EggHunter] No se pudo cargar " .. C.UI_FILE .. " (revisa tu internet o guárdalo en la carpeta workspace).")
 	abortBoot("sin diseño (UI)")
-	return
+	return "retry"
 end
 
 __log("diseño cargado, armando la interfaz")
 
--- Copia de respaldo del propio script en workspace (para que el autoexec/queue tenga con qué arrancar si GitHub falla)
-if canFile and C.SCRIPT_URL ~= "" then
+-- Revisa si hay una versión nueva en GitHub (una vez por salto, en segundo plano). Si la hay, la guarda en
+-- workspace para el próximo salto; este sigue con lo que ya está corriendo.
+if canFile and C.SCRIPT_URL ~= "" and not _G.EggHunterUpdChecked then
+	_G.EggHunterUpdChecked = true
 	task.spawn(function()
 		pcall(function()
-			if isfile("EggHunterHub.lua") then return end
 			task.wait(6)
 			local src = fetchText(C.SCRIPT_URL, 3)
-			if src and #src > 200 then writefile("EggHunterHub.lua", src) end
+			if not (src and #src > 5000 and type(loadstring) == "function" and loadstring(src)) then return end
+			local old = isfile("EggHunterHub.lua") and readfile("EggHunterHub.lua") or nil
+			if src ~= old then writefile("EggHunterHub.lua", src) end
 		end)
 	end)
 end
@@ -468,12 +573,36 @@ end
 local sortTitles = {}
 for i, s in ipairs(SORTS) do sortTitles[i] = s.title end
 
-local UI = buildUI({
+-- La interfaz va envuelta: si un método de la UI falla, la lógica (escaneo, avisos, saltos) sigue en vez de caerse con ella.
+H.ui = buildUI({
 	maxCards = C.MAX_CARDS,
 	lite = C.UI_LITE,
 	animateBorder = C.ANIMATE_BORDER,
 	borderFps = C.BORDER_FPS,
 	sortTitles = sortTitles,
+})
+pcall(function() H.ui.Gui.ResetOnSpawn = false end) -- que reaparecer el personaje no destruya la ventana
+H.uiWrapped, H.uiWarned = {}, {}
+local UI = setmetatable({}, {
+	__index = function(_, k)
+		if type(H.ui[k]) ~= "function" then return H.ui[k] end
+		local w = H.uiWrapped[k]
+		if not w then
+			w = function(...)
+				local ok, res = pcall(H.ui[k], ...)
+				if ok then return res end
+				if not H.uiWarned[k] then
+					H.uiWarned[k] = true
+					warn("[EggHunter] error en la interfaz (" .. tostring(k) .. "):", res)
+				end
+				if k == "alive" then return true end -- si no se puede saber, se sigue trabajando
+				return nil
+			end
+			H.uiWrapped[k] = w
+		end
+		return w
+	end,
+	__newindex = function(_, k, v) H.ui[k] = v end,
 })
 local THEME, RARITIES, UNKNOWN_RARITY = UI.THEME, UI.RARITIES, UI.UNKNOWN_RARITY
 
@@ -783,7 +912,7 @@ local function getSnapshotRemote()
 		return rememberRemote(target)
 	end
 
-	if os.clock() - lastFullSearch < 10 then return nil end
+	if os.clock() - lastFullSearch < 20 then return nil end
 	lastFullSearch = os.clock()
 	for _, obj in ipairs(game:GetDescendants()) do
 		if obj:IsA("RemoteFunction") and string.find(string.lower(obj.Name), "eggsnapshot", 1, true) then
@@ -837,6 +966,11 @@ end
 
 local lastEggKeys
 local function trackChanges(list)
+	-- Ya calibrado: no hace falta comparar listas en cada escaneo
+	if state.cycleOffset ~= nil and not C.CYCLE_DEBUG then
+		lastEggKeys = nil
+		return
+	end
 	local current, newCount = {}, 0
 	for _, e in ipairs(list) do
 		local k = eggKey(e)
@@ -1372,8 +1506,8 @@ end
 local function loadState()
 	if canFile then
 		pcall(function()
-			if isfile(C.SAVE_FILE) then
-				local d = HttpService:JSONDecode(readfile(C.SAVE_FILE))
+			do
+				local d = H.readState()
 				if type(d) == "table" then
 					state.autoHop = d.autoHop == true
 					local sameCycle = d.cycleSeconds == C.CYCLE_SECONDS and not C.CYCLE_RESET
@@ -2076,6 +2210,14 @@ local function huntTick()
 	end
 	botMode, restMode = "hunting", false
 
+	-- Red de seguridad: nunca se queda más de MAX_STAY_SECONDS en el mismo servidor, pase lo que pase
+	if os.clock() - huntStartedAt > C.MAX_STAY_SECONDS then
+		hopAt, hopCap = nil, nil
+		setHop("Mucho rato en este servidor • saltando", THEME.Warn)
+		hopServer()
+		return
+	end
+
 	local ready = scannedOnce or (os.clock() - huntStartedAt) > C.SCAN_TIMEOUT
 	local phase = cyclePhase()
 	-- Ventana larga si ya salió un raro este ciclo; corta si no ha salido nada
@@ -2084,7 +2226,7 @@ local function huntTick()
 	local stale = phase ~= nil and phase >= windowLen
 	-- Sin soporte de archivos la calibración no se puede guardar: mejor no quedarse esperando
 	local calibrating = C.CYCLE_MODE == "auto" and state.cycleOffset == nil and canFile
-		and (os.clock() - huntStartedAt) < C.CALIBRATION_TIMEOUT
+		and (os.clock() - huntStartedAt) < math.min(C.CALIBRATION_TIMEOUT, C.CALIBRATION_MAX_STAY)
 	local now = os.time()
 
 	-- Vigilante: servidor sin respuesta (no escanea nada bien en mucho rato) = salto
@@ -2345,6 +2487,9 @@ if heartbeatOn then
 end
 
 UI.Gui.Destroying:Connect(function()
+	if _G.EggHunterInstance == INSTANCE_ID then
+		__log("La ventana se cerró o fue destruida: el script se detiene")
+	end
 	for _, c in ipairs(connections) do c:Disconnect() end
 	-- Solo devuelvo el render 3D si no hay otra instancia nueva tomando el control
 	if _G.EggHunterInstance == INSTANCE_ID then restoreRender() end
@@ -2369,9 +2514,23 @@ __log(string.format("v%s LISTO • autoHop=%s • bajo consumo=%s • lista vía
 	C.VERSION, tostring(state.autoHop), tostring(C.LOW_POWER_MODE),
 	tostring(C.WORKER_SERVERS and C.RELAY_CONFIGURED), tostring(heartbeatOn), tostring(game.PlaceId)))
 
-end, function(e) return debug.traceback(tostring(e), 2) end)
-
-if not __ok then
-	__log("ERROR FATAL: el script se cayó:\n" .. tostring(__err))
-	_G.EggHunterBootAt = nil
 end
+
+-- Si el arranque falla (red, GitHub, diseño...) se reintenta; antes el bot se quedaba muerto en ese servidor
+local function __run(try)
+	local ok, res = xpcall(__main, function(e) return debug.traceback(tostring(e), 2) end)
+	if ok and res ~= "retry" then return end
+	if not ok then __log("ERROR FATAL: el script se cayó:\n" .. tostring(res)) end
+	_G.EggHunterBootAt = nil
+	if try >= 8 then
+		__log("Sin éxito tras " .. try .. " intentos de arranque: me rindo")
+		return
+	end
+	local wait = math.min(10 * try, 60)
+	__log("Reintento de arranque " .. (try + 1) .. " en " .. wait .. "s")
+	task.delay(wait, function()
+		if _G.EggHunterInstance ~= nil then return end
+		__run(try + 1)
+	end)
+end
+__run(1)
