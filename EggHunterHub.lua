@@ -1,5 +1,11 @@
 --[[
-    EGG HUNTER HUB v4.5 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+    EGG HUNTER HUB v4.6 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+
+    NOVEDADES v4.6 (arranque desde autoexec más difícil de romper):
+      - Ya no se "baja de versión" sola: la copia de GitHub solo reemplaza a la local si su versión es igual
+        o mayor (C.VERSION). Antes, si en GitHub había una versión más vieja, pisaba la local en el siguiente salto.
+      - Si el arranque falla (red caída, diseño que no baja...), reintenta durante ~30 min en vez de rendirse a los 8 intentos.
+      - C.VERSION ahora coincide con la versión real (el latido al Worker decía 4.4).
 
     NOVEDADES v4.5 (error 279 / "no hay respuesta del servidor"):
       - Tras una desconexión, el primer intento de volver a entrar sale a los 3 s (antes 7 s).
@@ -121,7 +127,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v4.5 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v4.6 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -286,7 +292,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido (v4.1)
-C.VERSION = "4.4"
+C.VERSION = "4.6"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
@@ -408,6 +414,20 @@ function H.httpGet(url, timeout)
 	return body
 end
 
+-- Número de versión que trae un script (C.VERSION = "4.6" -> 4006); 0 si no se puede leer
+function H.verOf(src)
+	if type(src) ~= "string" then return 0 end
+	local _, b = string.find(src, 'C.VERSION = "', 1, true)
+	if not b then return 0 end
+	local e = string.find(src, '"', b + 1, true)
+	if not e then return 0 end
+	local v = string.sub(src, b + 1, e - 1)
+	local dot = string.find(v, ".", 1, true)
+	local maj = tonumber(dot and string.sub(v, 1, dot - 1) or v) or 0
+	local min = tonumber(dot and string.sub(v, dot + 1) or "0") or 0
+	return maj * 1000 + min
+end
+
 -- Descarga de texto con reintentos
 local function fetchText(url, tries)
 	for i = 1, tries or 4 do
@@ -489,7 +509,23 @@ local function readFileFn(name)
 	return nil
 end
 
--- Revisa GitHub sin frenar el arranque: si hay una versión distinta que compile, la guarda para el próximo salto
+-- Número de versión de un script (C.VERSION = "4.6" -> 4006); 0 si no se puede leer.
+-- OJO: este texto pasa por string.format, así que aquí dentro no puede haber el símbolo de porcentaje.
+local function verOf(src)
+	if type(src) ~= "string" then return 0 end
+	local _, b = string.find(src, 'C.VERSION = "', 1, true)
+	if not b then return 0 end
+	local e = string.find(src, '"', b + 1, true)
+	if not e then return 0 end
+	local v = string.sub(src, b + 1, e - 1)
+	local dot = string.find(v, ".", 1, true)
+	local maj = tonumber(dot and string.sub(v, 1, dot - 1) or v) or 0
+	local min = tonumber(dot and string.sub(v, dot + 1) or "0") or 0
+	return maj * 1000 + min
+end
+
+-- Revisa GitHub sin frenar el arranque: si hay una versión igual o más nueva que compile, la guarda para el próximo salto
+-- (una versión más vieja en GitHub nunca pisa a la local)
 local function checkUpdate(current)
 	if _G.EggHunterUpdChecked then return end
 	_G.EggHunterUpdChecked = true
@@ -497,7 +533,7 @@ local function checkUpdate(current)
 		for i = 1, 3 do
 			local src = httpGet(url, 12)
 			if compile(src) then
-				if files and src ~= current then pcall(writefile, CACHE, src) end
+				if files and src ~= current and verOf(src) >= verOf(current) then pcall(writefile, CACHE, src) end
 				return
 			end
 			task.wait(i * 2)
@@ -644,7 +680,8 @@ if canFile and C.SCRIPT_URL ~= "" and not _G.EggHunterUpdChecked then
 			local src = fetchText(C.SCRIPT_URL, 3)
 			if not (src and #src > 5000 and type(loadstring) == "function" and loadstring(src)) then return end
 			local old = isfile("EggHunterHub.lua") and readfile("EggHunterHub.lua") or nil
-			if src ~= old then writefile("EggHunterHub.lua", src) end
+			-- solo reemplaza si GitHub trae la misma versión o una más nueva (nunca baja de versión)
+			if src ~= old and H.verOf(src) >= H.verOf(old) then writefile("EggHunterHub.lua", src) end
 		end)
 	end)
 end
@@ -2674,7 +2711,7 @@ local function __run(try)
 	if ok and res ~= "retry" then return end
 	if not ok then __log("ERROR FATAL: el script se cayó:\n" .. tostring(res)) end
 	_G.EggHunterBootAt = nil
-	if try >= 8 then
+	if try >= 40 then
 		__log("Sin éxito tras " .. try .. " intentos de arranque: me rindo")
 		return
 	end
