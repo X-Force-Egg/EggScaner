@@ -1,5 +1,17 @@
 --[[
-    EGG HUNTER HUB v4.6 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+    EGG HUNTER HUB v4.7 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+
+    NOVEDADES v4.7 (error 279 "no hay respuesta del servidor" / servidores vacíos o muertos):
+      - Nunca se manda a un servidor con 0 jugadores (suelen ser servidores que Roblox ya está cerrando y
+        no contestan: ese era el origen del 279). Se prefieren los de 2+ jugadores.
+      - Las listas de servidores se reusan menos tiempo (más frescas): una lista vieja trae servidores que ya murieron.
+      - Un servidor que falla (279, teleport que no entra...) queda marcado como malo 15 min AUNQUE el script
+        se reinicie en otro servidor (antes se olvidaba en cada salto) y ya NO se libera su reserva en el Worker,
+        así los demás bots tampoco lo vuelven a elegir.
+      - Con el error 279 ya NO se pulsa "Reintentar" (volvía al mismo servidor muerto). Ahora entra a un servidor
+        NUEVO con gente, elegido por el mismo sistema de saltos; cada 3er intento deja que Roblox elija uno solo.
+        El botón "Reintentar" queda solo como último recurso para otros errores.
+      - Mientras reconecta, la cacería se pausa (antes podía mandar dos teleports a la vez).
 
     NOVEDADES v4.6 (arranque desde autoexec más difícil de romper):
       - Ya no se "baja de versión" sola: la copia de GitHub solo reemplaza a la local si su versión es igual
@@ -127,7 +139,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v4.6 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v4.7 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -262,12 +274,13 @@ C.HOP_JITTER = 2
 C.SCAN_TIMEOUT = 25
 C.RARE_MIN_VALUE = 0
 C.HUNT_IDLE_SECONDS = 300
-C.MIN_PLAYERS = 1
+C.MIN_PLAYERS = 1              -- (v4.7) mínimo real: nunca se salta a un servidor con menos jugadores que esto (0 = vacío/muriendo)
+C.PREFER_MIN_PLAYERS = 2       -- (v4.7) primero se intentan servidores con al menos tantos jugadores
 C.MAX_PLAYERS_PREF = 5
 C.MAX_PLAYERS_HARD = 7
 C.HOP_PAGES = 2
-C.LIST_MAX_AGE = 25
-C.CACHE_SECONDS = 60
+C.LIST_MAX_AGE = 20
+C.CACHE_SECONDS = 30            -- (v4.7) antes 60: una lista vieja trae servidores ya muertos
 C.PICK_FAILS_BEFORE_RANDOM = 5
 C.MIN_FREE_SLOTS = 1
 C.VISITED_TTL = 1800
@@ -292,7 +305,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido (v4.1)
-C.VERSION = "4.6"
+C.VERSION = "4.7"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
@@ -927,7 +940,7 @@ end
 local connections = {}
 
 local scannedOnce = false
-local state = { autoHop = false, visited = {}, huntActive = false }
+local state = { autoHop = false, visited = {}, bad = {}, huntActive = false }
 local cycleSamples = {}
 local saveState, pullEggs, commitEggs, cyclePhase
 
@@ -1581,10 +1594,22 @@ local currentTarget = nil
 local hopToken = 0
 local hopStage, hopStartedAt = "idle", 0 -- "pick" = buscando servidor, "teleport" = ya mandé el teleport
 
+-- (v4.7) Marca un servidor como malo y lo recuerda en el archivo de estado: el script se reinicia en cada
+-- salto y antes se olvidaba de los servidores que ya habían fallado.
+function H.markBad(id)
+	if not id then return end
+	badServers[id] = os.clock()
+	state.bad = state.bad or {}
+	state.bad[id] = os.time()
+	saveState()
+end
+
 local function isBad(id)
 	local t = badServers[id]
 	if t and os.clock() - t < C.BAD_SERVER_TTL then return true end
 	badServers[id] = nil
+	local tb = state.bad and state.bad[id]
+	if tb and os.time() - tb < C.BAD_SERVER_TTL then return true end
 	return false
 end
 
@@ -1665,6 +1690,11 @@ local function loadState()
 						end
 					end
 					if type(d.visited) == "table" then state.visited = d.visited end
+					if type(d.bad) == "table" then
+						for id, t in pairs(d.bad) do
+							if type(id) == "string" and type(t) == "number" then state.bad[id] = t end
+						end
+					end
 					if type(d.serverList) == "table" and type(d.serverListAt) == "number" then
 						state.serverList, state.serverListAt = d.serverList, d.serverListAt
 					end
@@ -1685,6 +1715,9 @@ local function loadState()
 	local now = os.time()
 	for id, t in pairs(state.visited) do
 		if type(t) ~= "number" or now - t > C.VISITED_TTL then state.visited[id] = nil end
+	end
+	for id, t in pairs(state.bad) do
+		if type(t) ~= "number" or now - t > C.BAD_SERVER_TTL then state.bad[id] = nil end
 	end
 	state.visited[game.JobId] = now
 	saveState()
@@ -1750,7 +1783,8 @@ end
 
 local function usable(s)
 	local n = s.playing or 0
-	return n <= C.MAX_PLAYERS_HARD and (s.maxPlayers or 0) - n >= C.MIN_FREE_SLOTS
+	-- (v4.7) un servidor con 0 jugadores casi siempre está cerrándose y no contesta (error 279): nunca
+	return n >= C.MIN_PLAYERS and n <= C.MAX_PLAYERS_HARD and (s.maxPlayers or 0) - n >= C.MIN_FREE_SLOTS
 end
 
 -- Pide la lista al Worker (una sola consulta a Roblox para todos los bots).
@@ -1884,10 +1918,10 @@ local function prefetchList()
 end
 
 local TIERS = {
+	function(s) return not state.visited[s.id] and (s.playing or 0) >= C.PREFER_MIN_PLAYERS and inRange(s) end,
 	function(s) return not state.visited[s.id] and inRange(s) end,
-	function(s) return not state.visited[s.id] and (s.playing or 0) >= 1 end,
 	function(s) return not state.visited[s.id] end,
-	function(s) return true end,
+	function(s) return true end, -- (todos pasan por usable(): ninguno está vacío)
 }
 
 -- Reserva un servidor de la lista (ya ordenada por preferencia).
@@ -2057,10 +2091,7 @@ local function doHop(myToken)
 
 	if not ok then
 		warn("[EggHunter] el teleport no pudo iniciar:", perr)
-		if server then
-			badServers[server.id] = os.clock()
-			releaseServer(server.id)
-		end
+		if server then H.markBad(server.id) end
 		teleportFails += 1
 		fastRetry = true
 		setHop("Falló el teleport, probando otro servidor...", THEME.Warn)
@@ -2072,10 +2103,8 @@ local function doHop(myToken)
 	task.delay(C.TELEPORT_WAIT, function()
 		if UI.alive() and hopping and hopToken == myToken then
 			hopping = false
-			if currentTarget then
-				badServers[currentTarget] = os.clock()
-				releaseServer(currentTarget)
-			end
+			-- 45 s y no entró: ese servidor no responde. Se marca malo y se deja reservado para que otros bots lo eviten
+			if currentTarget then H.markBad(currentTarget) end
 			hopRetryAt = os.clock() + C.HOP_RETRY_SECONDS
 		end
 	end)
@@ -2146,8 +2175,11 @@ table.insert(connections, TeleportService.TeleportInitFailed:Connect(function(pl
 	end
 
 	if currentTarget then
-		badServers[currentTarget] = os.clock()
-		releaseServer(currentTarget)
+		if result == Enum.TeleportResult.Flooded then
+			releaseServer(currentTarget) -- el servidor no tiene la culpa: fui yo saltando muy rápido
+		else
+			H.markBad(currentTarget)     -- sin soltar la reserva: los demás bots también lo evitan un rato
+		end
 	end
 
 	local wait
@@ -2179,10 +2211,7 @@ table.insert(connections, GuiService.ErrorMessageChanged:Connect(function()
 	-- Si no estaba saltando yo, no es asunto mío
 	if not hopping and os.clock() - lastTeleportAt > C.TELEPORT_WAIT then return end
 
-	if currentTarget then
-		badServers[currentTarget] = os.clock()
-		releaseServer(currentTarget)
-	end
+	if currentTarget then H.markBad(currentTarget) end
 	teleportFails += 1
 	fastRetry = true
 	local wait = math.min(1 + 2 * teleportFails, 15)
@@ -2195,9 +2224,9 @@ end))
 -- AUTO-RECONEXIÓN (desconexión / kick, NO errores de teleport)
 --==================================================
 local function logDisconnect(source, code, msg)
-	local line = string.format("%s | %s | code=%s | %s | job=%s | modo=%s",
+	local line = string.format("%s | %s | code=%s | %s | job=%s | modo=%s | destino=%s",
 		os.date("%Y-%m-%d %H:%M:%S"), tostring(source), tostring(code), tostring(msg),
-		tostring(game.JobId), tostring(botMode))
+		tostring(game.JobId), tostring(botMode), tostring(currentTarget))
 	warn("[EggHunter] Desconexión detectada: " .. line)
 	if canFile and C.DISCONNECT_LOG ~= "" then
 		pcall(function()
@@ -2248,22 +2277,59 @@ local function pressRetryButton()
 end
 
 local rejoining = false
+-- (v4.7) "No hay respuesta del servidor": el servidor al que iba no existe o está muerto.
+-- "Reintentar" volvería al MISMO servidor, así que con estos códigos no se pulsa.
+H.CONNECT_FAIL = { [277] = true, [279] = true }
+
 local function startRejoin(source, code, msg)
 	if rejoining then return end
 	logDisconnect(source, code, msg)
 	if not state.autoHop then return end
 	rejoining = true
+	local errorAt = os.clock()
+	local connectFail = H.CONNECT_FAIL[code] == true
+
+	-- El teleport que estaba en vuelo ya terminó mal: lo doy por muerto (si no, esperaría los 45 s del temporizador)
+	if hopping and hopStage == "teleport" then
+		hopToken += 1
+		hopping = false
+	end
+	-- Error justo después de mi propio salto = el servidor al que iba está muerto o vacío: que nadie lo vuelva a elegir.
+	-- (la reserva en el Worker NO se suelta: así los demás bots también lo evitan)
+	if connectFail and currentTarget and os.clock() - lastTeleportAt < 120 then
+		H.markBad(currentTarget)
+		__log("Error " .. tostring(code) .. ": el servidor " .. tostring(currentTarget) .. " no respondió, queda marcado como malo")
+		currentTarget = nil
+	end
+	setHop(string.format("Error %s: busco otro servidor...", tostring(code)), THEME.Warn)
 	pcall(saveState, true)
+
 	task.spawn(function()
 		for attempt = 1, 40 do
-			task.wait(attempt == 1 and 3 or math.min(5 + attempt * 2, 30))
+			task.wait(attempt == 1 and 3 or math.min(4 + attempt * 2, 25))
 			if _G.EggHunterInstance ~= INSTANCE_ID then break end
+			-- Si el servidor volvió a contestar escaneos, fue falsa alarma: dejo de reintentar
+			if lastScan.at > errorAt then break end
 			ensureQueued()
-			-- Intentos impares: botón del cartel (si se pudo pulsar, no mando el teleport a la vez).
-			-- Intentos pares, o si no hay botón: teleport directo.
-			local pressed = (attempt % 2 == 1) and pressRetryButton()
-			if not pressed then
-				pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+
+			-- Un intento mío sigue en curso (buscando servidor o teleport recién mandado): no lo piso
+			local busy = hopping and os.clock() - math.max(hopStartedAt, lastTeleportAt) < C.TELEPORT_WAIT + 2
+			if not busy then
+				if hopping then hopToken += 1; hopping = false end -- se atascó: lo reinicio
+
+				-- "Reintentar": solo como último recurso y nunca con 279/277
+				local pressed = (not connectFail) and attempt % 4 == 0 and pressRetryButton()
+				if not pressed then
+					if httpRequest and attempt % 3 ~= 0 then
+						-- servidor NUEVO y con gente, elegido por el mismo sistema de saltos (lista fresca + reserva)
+						hopRetryAt, lastTeleportAt = 0, 0
+						hopServer()
+					else
+						-- que Roblox elija uno solo (no depende de mi lista)
+						lastTeleportAt = os.clock()
+						pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+					end
+				end
 			end
 		end
 		rejoining = false
@@ -2385,6 +2451,13 @@ local function huntTick()
 		hopping = false
 		hopRetryAt = os.clock() + 2
 		warn("[EggHunter] el salto se atascó buscando servidor: lo reinicio")
+	end
+
+	-- (v4.7) reconectando tras un error: el bucle de reconexión es el único que manda teleports
+	if rejoining then
+		botMode, restMode = "hopping", false
+		hopAt, hopCap = nil, nil
+		return
 	end
 
 	if not state.autoHop then
