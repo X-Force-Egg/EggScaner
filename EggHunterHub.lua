@@ -1,5 +1,12 @@
 --[[
-    EGG HUNTER HUB v4.7 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+    EGG HUNTER HUB v4.8 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+
+    NOVEDADES v4.8 (cada bot elige su servidor SOLO):
+      - Se apaga el broker: el Worker ya no reserva ni asigna servidores (nada de /api/claim ni /api/claim/pick).
+        Cada bot elige por su cuenta, al azar, entre los mejores servidores de la lista (nunca vacíos).
+      - Para volver al sistema de reservas del Worker basta poner C.CLAIM_ENABLED = true.
+      - Sigue igual: lista compartida del Worker, latido, marcar servidores malos (ahora cada bot recuerda
+        solo los suyos) y la reconexión del 279 de la v4.7.
 
     NOVEDADES v4.7 (error 279 "no hay respuesta del servidor" / servidores vacíos o muertos):
       - Nunca se manda a un servidor con 0 jugadores (suelen ser servidores que Roblox ya está cerrando y
@@ -139,7 +146,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v4.7 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v4.8 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -305,7 +312,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido (v4.1)
-C.VERSION = "4.7"
+C.VERSION = "4.8"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
@@ -319,7 +326,9 @@ C.REST_PREFETCH_BEFORE = 15    -- pide la lista de servidores estos segundos ant
 C.HEARTBEAT_REST_SECONDS = 90  -- latido más espaciado mientras descansa
 
 -- Claim Multi-Bot
-C.CLAIM_ENABLED = true
+-- (v4.8) false = sin broker: el Worker NO reserva ni asigna servidores, cada bot elige solo.
+-- Con false se bloquean entre sí las cuentas para que no coincidan; true = vuelve a las reservas del Worker.
+C.CLAIM_ENABLED = false
 C.CLAIM_TTL = 360
 C.AUTO_DISMISS_ERRORS = true
 C.PICK_ENABLED = true
