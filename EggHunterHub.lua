@@ -1,5 +1,11 @@
 --[[
-    EGG HUNTER HUB v4.8 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+    EGG HUNTER HUB v4.9 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+
+    NOVEDADES v4.9 (avisos solo desde Cosmic):
+      - Se detecta y se muestra todo igual que antes, pero NO se avisa (ni cuenta como "raro aquí") de huevos
+        de las zonas viejas: Forest, Lake, Desert, Jungle, Snow, Volcano, Abyss y Prehistoric.
+      - Todo lo demás avisa: Cosmic, Cherry Blossom, Tundra, Alien y cualquier zona nueva.
+      - Se configura con C.NO_NOTIFY_AREAS (lista de zonas viejas que no avisan).
 
     NOVEDADES v4.8 (cada bot elige su servidor SOLO):
       - Se apaga el broker: el Worker ya no reserva ni asigna servidores (nada de /api/claim ni /api/claim/pick).
@@ -351,6 +357,11 @@ C.RELAY_URL = "https://egg-radar.danielgamas83.workers.dev"
 C.RELAY_KEY = "Adrian2230@"
 C.NOTIFY_RARITIES = { Secret = true, Eternal = true, Divine = true }
 C.MIN_NOTIFY_VALUE = 300e6
+
+-- (v4.9) Zonas VIEJAS que NO avisan. Todo lo demás avisa:
+-- Cosmic, Cherry Blossom, Tundra, Alien y cualquier zona nueva que agreguen. Se reconocen por un trozo del
+-- nombre, sin importar mayúsculas, espacios o guiones.
+C.NO_NOTIFY_AREAS = { "forest", "lake", "desert", "jungle", "snow", "volcano", "abyss", "prehistoric" }
 
 -- La clave puede vivir en un archivo local (así no queda escrita en el código de GitHub)
 if canFile then
@@ -916,6 +927,15 @@ local function isNotifiable(e)
 	return e.status == "available" or (e.status == "unknown" and C.NOTIFY_UNKNOWN_STATE)
 end
 
+-- (v4.9) ¿Esta zona entra en los avisos? Solo se bloquean las zonas viejas de C.NO_NOTIFY_AREAS.
+local function areaAllowed(e)
+	local norm = tostring(e.area or ""):lower():gsub("[^%a]", "")
+	for _, key in ipairs(C.NO_NOTIFY_AREAS) do
+		if norm:find(key, 1, true) then return false end
+	end
+	return true
+end
+
 local function byField(field)
 	return function(a, b)
 		local ua, ub = a.status == "unavailable", b.status == "unavailable"
@@ -1428,7 +1448,7 @@ end
 
 local function isAutoNotifyCandidate(e)
 	return C.NOTIFY_RARITIES[e.rarity.name] and e.moneyRaw >= C.MIN_NOTIFY_VALUE
-		and isNotifiable(e) and not sentUids[notifyKey(e)]
+		and areaAllowed(e) and isNotifiable(e) and not sentUids[notifyKey(e)]
 end
 
 local warnedUnknownRarity = {}
@@ -2408,7 +2428,7 @@ end
 --==================================================
 local function hasRareHere()
 	for _, e in ipairs(eggs) do
-		if C.NOTIFY_RARITIES[e.rarity.name] and e.moneyRaw >= C.RARE_MIN_VALUE and isNotifiable(e) then
+		if C.NOTIFY_RARITIES[e.rarity.name] and e.moneyRaw >= C.RARE_MIN_VALUE and areaAllowed(e) and isNotifiable(e) then
 			return true
 		end
 	end
