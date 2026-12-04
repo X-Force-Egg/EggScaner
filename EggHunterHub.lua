@@ -6,6 +6,7 @@
         de las zonas viejas: Forest, Lake, Desert, Jungle, Snow, Volcano, Abyss y Prehistoric.
       - Todo lo demás avisa: Cosmic, Cherry Blossom, Tundra, Alien y cualquier zona nueva.
       - Se configura con C.NO_NOTIFY_AREAS (lista de zonas viejas que no avisan).
+      - C.ALWAYS_NOTIFY_AREAS: excepciones que siempre avisan (Enchanted Forest, aunque contenga "forest").
 
     NOVEDADES v4.8 (cada bot elige su servidor SOLO):
       - Se apaga el broker: el Worker ya no reserva ni asigna servidores (nada de /api/claim ni /api/claim/pick).
@@ -362,6 +363,9 @@ C.MIN_NOTIFY_VALUE = 300e6
 -- Cosmic, Cherry Blossom, Tundra, Alien y cualquier zona nueva que agreguen. Se reconocen por un trozo del
 -- nombre, sin importar mayúsculas, espacios o guiones.
 C.NO_NOTIFY_AREAS = { "forest", "lake", "desert", "jungle", "snow", "volcano", "abyss", "prehistoric" }
+-- Excepciones: zonas que SIEMPRE avisan aunque su nombre contenga una palabra de la lista de arriba
+-- (ej. "Enchanted Forest" contiene "forest", pero SÍ debe avisar).
+C.ALWAYS_NOTIFY_AREAS = { "enchanted" }
 
 -- La clave puede vivir en un archivo local (así no queda escrita en el código de GitHub)
 if canFile then
@@ -930,6 +934,9 @@ end
 -- (v4.9) ¿Esta zona entra en los avisos? Solo se bloquean las zonas viejas de C.NO_NOTIFY_AREAS.
 local function areaAllowed(e)
 	local norm = tostring(e.area or ""):lower():gsub("[^%a]", "")
+	for _, key in ipairs(C.ALWAYS_NOTIFY_AREAS) do
+		if norm:find(key, 1, true) then return true end
+	end
 	for _, key in ipairs(C.NO_NOTIFY_AREAS) do
 		if norm:find(key, 1, true) then return false end
 	end
