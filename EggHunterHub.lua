@@ -1,123 +1,14 @@
 --[[
-    EGG HUNTER HUB v4.9 - LÓGICA (usa EggHunterHub_UI.lua para el diseño, SIN cambios)
+  EGG HUNTER HUB v5.2 - lógica (el diseño va en EggHunterHub_UI.lua)
 
-    NOVEDADES v4.9 (avisos solo desde Cosmic):
-      - Se detecta y se muestra todo igual que antes, pero NO se avisa (ni cuenta como "raro aquí") de huevos
-        de las zonas viejas: Forest, Lake, Desert, Jungle, Snow, Volcano, Abyss y Prehistoric.
-      - Todo lo demás avisa: Cosmic, Cherry Blossom, Tundra, Alien y cualquier zona nueva.
-      - Se configura con C.NO_NOTIFY_AREAS (lista de zonas viejas que no avisan).
-      - El bioma de tormenta (cualquier zona con "storm" en el nombre) tampoco avisa.
-      - C.ALWAYS_NOTIFY_AREAS: excepciones que siempre avisan (Enchanted Forest, aunque contenga "forest").
+  v5.2: solo panel compacto (se quitó el diseño con tarjetas).
+  v5.1: sin broker de reservas (el Worker ya no reserva), sin código de depuración ni comentarios históricos,
+    zonas de aviso en caché y un solo cálculo de "raro aquí" por segundo. Archivo más chico = baja y compila más rápido en cada salto.
 
-    NOVEDADES v4.8 (cada bot elige su servidor SOLO):
-      - Se apaga el broker: el Worker ya no reserva ni asigna servidores (nada de /api/claim ni /api/claim/pick).
-        Cada bot elige por su cuenta, al azar, entre los mejores servidores de la lista (nunca vacíos).
-      - Para volver al sistema de reservas del Worker basta poner C.CLAIM_ENABLED = true.
-      - Sigue igual: lista compartida del Worker, latido, marcar servidores malos (ahora cada bot recuerda
-        solo los suyos) y la reconexión del 279 de la v4.7.
-
-    NOVEDADES v4.7 (error 279 "no hay respuesta del servidor" / servidores vacíos o muertos):
-      - Nunca se manda a un servidor con 0 jugadores (suelen ser servidores que Roblox ya está cerrando y
-        no contestan: ese era el origen del 279). Se prefieren los de 2+ jugadores.
-      - Las listas de servidores se reusan menos tiempo (más frescas): una lista vieja trae servidores que ya murieron.
-      - Un servidor que falla (279, teleport que no entra...) queda marcado como malo 15 min AUNQUE el script
-        se reinicie en otro servidor (antes se olvidaba en cada salto) y ya NO se libera su reserva en el Worker,
-        así los demás bots tampoco lo vuelven a elegir.
-      - Con el error 279 ya NO se pulsa "Reintentar" (volvía al mismo servidor muerto). Ahora entra a un servidor
-        NUEVO con gente, elegido por el mismo sistema de saltos; cada 3er intento deja que Roblox elija uno solo.
-        El botón "Reintentar" queda solo como último recurso para otros errores.
-      - Mientras reconecta, la cacería se pausa (antes podía mandar dos teleports a la vez).
-
-    NOVEDADES v4.6 (arranque desde autoexec más difícil de romper):
-      - Ya no se "baja de versión" sola: la copia de GitHub solo reemplaza a la local si su versión es igual
-        o mayor (C.VERSION). Antes, si en GitHub había una versión más vieja, pisaba la local en el siguiente salto.
-      - Si el arranque falla (red caída, diseño que no baja...), reintenta durante ~30 min en vez de rendirse a los 8 intentos.
-      - C.VERSION ahora coincide con la versión real (el latido al Worker decía 4.4).
-
-    NOVEDADES v4.5 (error 279 / "no hay respuesta del servidor"):
-      - Tras una desconexión, el primer intento de volver a entrar sale a los 3 s (antes 7 s).
-      - Además de TeleportService, pulsa solo el botón "Reintentar/Reconectar" del cartel de Roblox
-        (mejor esfuerzo: depende de que el ejecutor tenga firesignal o getconnections).
-      - Los intentos alternan entre botón y teleport para que uno no estorbe al otro.
-
-    NOVEDADES v4.4 (todo se actualiza solo, y si una versión sale mala se vuelve a la última buena):
-      - El archivo de autoexec ahora es un LANZADOR: si existe la copia local (workspace/EggHunterHub.lua,
-        la que se actualiza sola desde GitHub) corre esa; solo usa su propio contenido si no hay copia local.
-        Así el autoexec ya no se queda viejo tras un kick o reinicio.
-      - El diseño (EggHunterHub_UI.lua) también se revisa en GitHub una vez por salto, en segundo plano:
-        si hay uno nuevo que compile lo guarda para el siguiente salto, igual que el script.
-      - Marcha atrás: cuando una versión arranca bien se guarda como "última buena"
-        (EggHunterHub.good.lua / EggHunterHub_UI.good.lua). Si una versión nueva truena, vuelve a la última buena.
-      - Primera vez con esta versión: copia este archivo a workspace como EggHunterHub.lua (o bórralo y deja
-        que lo baje de GitHub) para que el lanzador no use una copia local vieja.
-
-    NOVEDADES v4.3 (el bot ya no se queda muerto tras un rato de saltos):
-      - Arranque tras cada salto a prueba de fallos: las descargas tienen tiempo límite, solo se usa/guarda
-        un script que compile (una página de error ya no daña la copia de respaldo) y, si algo falla al
-        arrancar, reintenta en vez de quedarse sin correr. Antes un solo fallo dejaba al bot muerto.
-      - Archivo de estado propio por cuenta (EggHunterHub_state_<UserId>.json): varios clientes ya no se pisan
-        el mismo archivo (un JSON dañado dejaba el salto automático apagado). Migra solo desde el archivo
-        antiguo y, si un archivo se daña, rescata el salto automático.
-      - Nunca se queda más de MAX_STAY_SECONDS (15 min) en el mismo servidor, ni calibrando más de
-        CALIBRATION_MAX_STAY (7 min) seguidos: lo calibrado se guarda y sigue en otro servidor.
-      - Cada salto arranca con la copia LOCAL (workspace/EggHunterHub.lua) y revisa GitHub en segundo plano:
-        si hay una versión nueva y compila, la guarda para el siguiente salto y este sigue con la local.
-        Solo descarga primero si todavía no existe copia local.
-      - Un error de la interfaz ya no tumba la lógica (escaneo, avisos, saltos).
-      - Menos trabajo por escaneo: el seguimiento de renovaciones solo corre mientras calibra.
-
-    NOVEDADES v4.2 (menos desconexiones):
-      - Reconexión más completa: además del cartel de error, detecta el error por GuiService y
-        la caída de red (NetworkClient). Ya no depende solo de poder abrir CoreGui.
-      - Registro de desconexiones en EggHunterHub_disconnects.log (código + motivo), para saber
-        POR QUÉ te sacan y no adivinar.
-      - Arranque desde autoexec más fiable: si una copia falla, la otra ya no se queda cancelada;
-        reintenta la descarga del diseño en vez de rendirse; espera a PlayerGui; guarda una copia
-        de respaldo en workspace (EggHunterHub.lua) la primera vez.
-      - Registro de arranque en EggHunterHub_boot.log (workspace): ahí queda escrito cuándo arrancó,
-        qué ejecutor/funciones tiene y, si el script se cae, el error exacto. No hace falta consola.
-      - Modo lite de la interfaz (C.UI_LITE = true): panel compacto, sin tarjetas ni animaciones.
-        Usa el EggHunterHub_UI.lua nuevo; con C.UI_LITE = false vuelve el diseño completo.
-      - Saltos más calmados (MIN_TELEPORT_GAP 4->8, retrasos un poco mayores): saltar cada ~5 s
-        provoca "Flooded" (772) y Roblox termina cortando la conexión.
-
-    INSTALACIÓN:
-      1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
-      2) EggHunterHub.lua    -> carpeta autoexec (este archivo)
-      3) Sube este mismo archivo a tu GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
-         Si tu ejecutor lo permite, también copia una vez este archivo a workspace como
-         "EggHunterHub.lua": sirve de respaldo si GitHub falla justo al saltar.
-
-    NOVEDADES v4.1 (multi-bot + descanso ligero) - requiere Worker v9.7 o más nuevo:
-      - La lista de servidores la pide el WORKER una sola vez y la reparte a todos los bots
-        (C.WORKER_SERVERS). Así los bots dejan de pelear por el límite (429) de Roblox al saltar.
-        Si el Worker no puede, el bot pregunta a Roblox directo (C.WORKER_FALLBACK).
-      - Latido: cada bot avisa "sigo vivo" al Worker (C.HEARTBEAT). El panel de administrador muestra
-        cuántos hay activos / descansando / atascados / caídos y te llega un aviso push si uno se cae.
-      - Descanso ligero: mientras descansa escanea más lento (C.REST_SCAN_SECONDS), la UI se actualiza
-        cada pocos segundos, el latido se espacia y pide la lista de servidores justo antes de despertar.
-
-    NOVEDADES v4.0 (estabilidad + autoexec + rendimiento):
-      AUTOEXEC / NO SE TRABA
-        - Espera a que el juego cargue antes de arrancar (autoexec temprano).
-        - Se encola para el siguiente teletransporte AL ARRANCAR (antes solo al saltar), así
-          también revive tras kicks, reinicios de servidor y reconexiones.
-        - Evita arrancar dos veces (autoexec + queue_on_teleport a la vez).
-        - Reintenta la descarga de UI / precios y repara archivos en caché dañados.
-        - Todas las peticiones HTTP tienen tiempo límite (antes una petición colgada congelaba el salto).
-        - Los bucles principales están protegidos con pcall: un error ya no mata el hilo.
-        - Vigilante de salto atascado y de "servidor sin respuesta" (salta solo tras 75s sin escaneo).
-        - Se acabó el cuelgue por InvokeServer que fallaba al instante.
-        - Auto-reconexión si te desconectan o te sacan del servidor (cartel de error != teleport).
-        - Si no hay soporte de archivos no se queda "calibrando" para siempre.
-        - Opcional: C.PLACE_ID / aprende solo el PlaceId, para no correr en otros juegos.
-      RENDIMIENTO
-        - Modo bajo consumo: apaga el render 3D y baja los FPS (C.LOW_POWER_MODE). La UI sigue visible.
-        - Guardado de estado con "debounce" (menos escrituras a disco) y vaciado antes de teletransportar.
-        - La UI solo se actualiza cuando el texto cambia de verdad.
-        - Firma de lista más barata, precios.lua se refresca solo en segundo plano (cada 6 h).
-      SEGURIDAD
-        - La clave del radar puede ir en el archivo EggHunterHub_key.txt (workspace) en vez de en el código.
+  INSTALACIÓN:
+    1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
+    2) EggHunterHub.lua  -> carpeta autoexec (este archivo)
+    3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
 ]]
 
 -- LANZADOR (v4.4): el autoexec nunca se queda viejo. Si ya hay una copia local en workspace
@@ -141,20 +32,23 @@ if not _G.EggHunterLocalRun
 end
 
 -- Registro de arranque: consola (F9) + archivo workspace/EggHunterHub_boot.log
+local function __appendLog(file, line, maxLen, keep)
+	if type(writefile) ~= "function" or type(readfile) ~= "function" or type(isfile) ~= "function" then return end
+	pcall(function()
+		local old = isfile(file) and readfile(file) or ""
+		if #old > maxLen then old = old:sub(-keep) end
+		writefile(file, old .. line .. "\n")
+	end)
+end
+
 local function __log(msg)
 	print("[EggHunter] " .. tostring(msg))
-	if type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function" then
-		pcall(function()
-			local old = isfile("EggHunterHub_boot.log") and readfile("EggHunterHub_boot.log") or ""
-			if #old > 12000 then old = old:sub(-6000) end
-			writefile("EggHunterHub_boot.log", old .. os.date("%Y-%m-%d %H:%M:%S") .. " | " .. tostring(msg) .. "\n")
-		end)
-	end
+	__appendLog("EggHunterHub_boot.log", os.date("%Y-%m-%d %H:%M:%S") .. " | " .. tostring(msg), 12000, 6000)
 end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v4.8 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v5.2 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -252,28 +146,23 @@ C.STUCK_HOP_SECONDS = 75       -- sin ningún escaneo bueno en este tiempo = sal
 C.SAVE_DEBOUNCE = 0.7          -- agrupa escrituras del archivo de estado
 C.PRICE_REFRESH_SECONDS = 6 * 3600
 C.KEY_FILE = "EggHunterHub_key.txt"
+C.UPDATE_CHECK_SECONDS = 1200  -- (v5.0) cada cuánto revisa GitHub si hay versión nueva (0 = en cada salto, como antes)
 
 -- Bajo consumo (recomendado para bots 24/7). La UI del hub sigue visible.
 C.LOW_POWER_MODE = true        -- apaga el render 3D (pantalla del juego en negro); pon false si quieres verlo
 C.FPS_CAP = 20                 -- límite de FPS en bajo consumo (si tu ejecutor tiene setfpscap)
 
 -- Rendimiento de UI
-C.MAX_CARDS = 10
-C.UI_LITE = true                -- true = panel compacto y liviano (sin tarjetas); false = diseño completo con tarjetas
-C.ANIMATE_BORDER = false
-C.BORDER_FPS = 12
 
 -- Frescura / disponibilidad
 C.AVAILABLE_STATES = { Slot = true, Dropped = true }
 C.NOTIFY_UNKNOWN_STATE = true
-C.DROP_UNKNOWN_STATE = false
 C.STALE_CLEAR_SECONDS = 12
 C.REVALIDATE_SETTLE = 1.2
 C.REVALIDATE_TIMEOUT = 6
 C.NOTIFY_MIN_REMAINING = 25
 C.NOTIFY_RENEW_SETTLE = 6
 C.DROPPED_PRIORITY_BOOST = 2
-C.VALIDATION_DEBUG = false
 C.NOTIFY_HOP_GRACE = 6
 
 -- Espera a que el servidor se llene tras una renovación
@@ -312,15 +201,18 @@ C.CALIBRATION_MAX_STAY = 420   -- calibrando: máximo en un servidor; luego sigu
 
 -- Salto cuando NO hay raro (true = sigue buscando en otros servidores durante la ventana)
 C.HOP_WHEN_DRY = true
-C.DRY_HOP_DELAY = 3.5
+C.DRY_HOP_DELAY = 2            -- (v5.0) antes 3.5
+C.DRY_HOP_JITTER = 1           -- (v5.0) variación al azar del salto sin raro (antes usaba HOP_JITTER)
 C.DRY_SCANS_NEEDED = 2
+C.DRY_SCANS_FULL = 1           -- (v5.0) con el servidor ya lleno (EXPECTED_EGGS x FILL_RATIO) basta 1 escaneo sin raro
+C.MIN_HOP_INTERVAL = 10        -- (v5.0) piso anti-"Flooded": segundos mínimos entre un salto normal y el siguiente
 C.DRY_MIN_EGGS = 10
 C.DRY_LOAD_GRACE = 12
 C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido (v4.1)
-C.VERSION = "4.8"
+C.VERSION = "5.2"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
@@ -333,14 +225,8 @@ C.REST_UI_STEP = 5             -- el contador del descanso se actualiza cada tan
 C.REST_PREFETCH_BEFORE = 15    -- pide la lista de servidores estos segundos antes de despertar
 C.HEARTBEAT_REST_SECONDS = 90  -- latido más espaciado mientras descansa
 
--- Claim Multi-Bot
--- (v4.8) false = sin broker: el Worker NO reserva ni asigna servidores, cada bot elige solo.
--- Con false se bloquean entre sí las cuentas para que no coincidan; true = vuelve a las reservas del Worker.
-C.CLAIM_ENABLED = false
-C.CLAIM_TTL = 360
 C.AUTO_DISMISS_ERRORS = true
-C.PICK_ENABLED = true
-C.PICK_BATCH = 25
+C.PICK_BATCH = 25        -- cuántos candidatos se arman al elegir servidor
 C.HOLD_IF_ALONE = true
 
 -- Ciclo
@@ -352,7 +238,6 @@ C.QUICK_WINDOW = 60
 C.CALIBRATION_TIMEOUT = 1500
 C.MIN_NEW_FOR_SAMPLE = 10
 C.CYCLE_RESET = false
-C.CYCLE_DEBUG = false
 
 -- Radar (Worker)
 C.RELAY_URL = "https://egg-radar.danielgamas83.workers.dev"
@@ -386,15 +271,13 @@ C.SCALE_THRESHOLD = 5
 C.SCALE_BIG_CONSTANT = 19.637875755794113
 C.SCALE_SMALL_EXPONENT = 1.85
 C.SCALE_BIG_EXPONENT = 1.2
-C.MUTATION_MULTIPLIERS = { Golden = 2, Silver = 1.5, Rainbow = 3 }
+C.MUTATION_MULTIPLIERS = { Silver = 1.25, Golden = 2, Rainbow = 2.5 }
 
 -- Ajustes automáticos para móvil
 local IS_MOBILE = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 if IS_MOBILE then
 	C.AUTO_REFRESH_SECONDS = 5.5
 	C.ARRIVAL_SCAN_DELAY = 2.5
-	C.MAX_CARDS = 7
-	C.HOP_DELAY_SECONDS = 4
 	C.HOP_JITTER = 2.5
 end
 
@@ -466,6 +349,19 @@ function H.verOf(src)
 	return maj * 1000 + min
 end
 
+-- (v5.0) ¿toca revisar GitHub? Solo cada C.UPDATE_CHECK_SECONDS (antes se hacía en cada salto).
+-- Si la revisión falla no se marca, así el siguiente salto vuelve a intentarlo.
+function H.updateDue(file)
+	if not canFile or C.UPDATE_CHECK_SECONDS <= 0 then return true end
+	local okR, last = pcall(function() return isfile(file) and tonumber(readfile(file)) or 0 end)
+	last = (okR and last) or 0
+	local now = os.time()
+	return last > now or now - last >= C.UPDATE_CHECK_SECONDS
+end
+function H.markChecked(file)
+	if canFile then pcall(writefile, file, tostring(os.time())) end
+end
+
 -- Descarga de texto con reintentos
 local function fetchText(url, tries)
 	for i = 1, tries or 4 do
@@ -514,6 +410,8 @@ end
 -- solo acepta un script que compile, cae al respaldo local y sigue reintentando varios minutos.
 local QUEUE_CODE = string.format([[
 local url = %q
+local UPD_EVERY = %d
+local UPD_FILE = "EggHunterHub_upd.txt"
 local CACHE = "EggHunterHub.lua"
 local files = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -562,16 +460,28 @@ local function verOf(src)
 	return maj * 1000 + min
 end
 
+-- Solo revisa GitHub cada UPD_EVERY segundos (antes lo hacía en cada salto: una descarga y una compilación de más
+-- justo cuando el bot está escaneando). Si la revisión falla no se marca, y el siguiente salto reintenta.
+local function updateDue()
+	if not files or UPD_EVERY <= 0 then return true end
+	local okR, last = pcall(function() return isfile(UPD_FILE) and tonumber(readfile(UPD_FILE)) or 0 end)
+	last = (okR and last) or 0
+	local now = os.time()
+	return last > now or now - last >= UPD_EVERY
+end
+
 -- Revisa GitHub sin frenar el arranque: si hay una versión igual o más nueva que compile, la guarda para el próximo salto
 -- (una versión más vieja en GitHub nunca pisa a la local)
 local function checkUpdate(current)
 	if _G.EggHunterUpdChecked then return end
 	_G.EggHunterUpdChecked = true
+	if not updateDue() then return end
 	task.spawn(function()
 		for i = 1, 3 do
 			local src = httpGet(url, 12)
 			if compile(src) then
 				if files and src ~= current and verOf(src) >= verOf(current) then pcall(writefile, CACHE, src) end
+				if files then pcall(writefile, UPD_FILE, tostring(os.time())) end
 				return
 			end
 			task.wait(i * 2)
@@ -618,7 +528,7 @@ for attempt = 1, 20 do
 	end
 	task.wait(math.min(attempt * 5, 30))
 end
-]], C.SCRIPT_URL)
+]], C.SCRIPT_URL, math.floor(C.UPDATE_CHECK_SECONDS))
 
 local queued = false
 local function ensureQueued()
@@ -667,12 +577,6 @@ end
 --==================================================
 -- CARGA DEL DISEÑO
 --==================================================
-local SORTS = {
-	{ title = "Valor", field = "moneyRaw" },
-	{ title = "Prioridad", field = "priority" },
-	{ title = "Tamaño", field = "scale" },
-}
-
 local buildUI
 for round = 1, 6 do
 	buildUI = loadModule(C.UI_FILE, "function")
@@ -691,7 +595,7 @@ __log("diseño cargado, armando la interfaz")
 -- Revisa si hay un diseño (UI) nuevo en GitHub, igual que con el script: una vez por salto, en segundo plano.
 -- Solo se guarda si compila y devuelve la función del diseño; se usa desde el próximo salto.
 H.UI_GOOD = "EggHunterHub_UI.good.lua" -- el último diseño que se armó bien
-if canFile and not _G.EggHunterUiChecked then
+if canFile and not _G.EggHunterUiChecked and H.updateDue("EggHunterHub_UI_upd.txt") then
 	_G.EggHunterUiChecked = true
 	task.spawn(function()
 		pcall(function()
@@ -704,13 +608,14 @@ if canFile and not _G.EggHunterUiChecked then
 			if not (okM and type(res) == "function") then return end
 			local old = isfile(C.UI_FILE) and readfile(C.UI_FILE) or nil
 			if src ~= old then writefile(C.UI_FILE, src) end
+			H.markChecked("EggHunterHub_UI_upd.txt")
 		end)
 	end)
 end
 
 -- Revisa si hay una versión nueva en GitHub (una vez por salto, en segundo plano). Si la hay, la guarda en
 -- workspace para el próximo salto; este sigue con lo que ya está corriendo.
-if canFile and C.SCRIPT_URL ~= "" and not _G.EggHunterUpdChecked then
+if canFile and C.SCRIPT_URL ~= "" and not _G.EggHunterUpdChecked and H.updateDue("EggHunterHub_upd.txt") then
 	_G.EggHunterUpdChecked = true
 	task.spawn(function()
 		pcall(function()
@@ -720,22 +625,14 @@ if canFile and C.SCRIPT_URL ~= "" and not _G.EggHunterUpdChecked then
 			local old = isfile("EggHunterHub.lua") and readfile("EggHunterHub.lua") or nil
 			-- solo reemplaza si GitHub trae la misma versión o una más nueva (nunca baja de versión)
 			if src ~= old and H.verOf(src) >= H.verOf(old) then writefile("EggHunterHub.lua", src) end
+			H.markChecked("EggHunterHub_upd.txt")
 		end)
 	end)
 end
 
-local sortTitles = {}
-for i, s in ipairs(SORTS) do sortTitles[i] = s.title end
-
 -- La interfaz va envuelta: si un método de la UI falla, la lógica (escaneo, avisos, saltos) sigue en vez de caerse con ella.
 do
-	local uiOpts = {
-		maxCards = C.MAX_CARDS,
-		lite = C.UI_LITE,
-		animateBorder = C.ANIMATE_BORDER,
-		borderFps = C.BORDER_FPS,
-		sortTitles = sortTitles,
-	}
+	local uiOpts = { lite = true } -- (por si queda un diseño viejo en caché: que arme el panel compacto)
 	local okUI, uiRes = pcall(buildUI, uiOpts)
 	if not okUI and canFile then
 		-- El diseño (a lo mejor recién actualizado) truena al armarse: vuelve al último que funcionó
@@ -933,31 +830,30 @@ local function isNotifiable(e)
 end
 
 -- (v4.9) ¿Esta zona entra en los avisos? Solo se bloquean las zonas viejas de C.NO_NOTIFY_AREAS.
+local areaOk = {}
 local function areaAllowed(e)
-	local norm = tostring(e.area or ""):lower():gsub("[^%a]", "")
+	local area = tostring(e.area or "")
+	local cached = areaOk[area]
+	if cached ~= nil then return cached end
+	local norm = area:lower():gsub("[^%a]", "")
+	local allowed = true
+	local forced = false
 	for _, key in ipairs(C.ALWAYS_NOTIFY_AREAS) do
-		if norm:find(key, 1, true) then return true end
+		if norm:find(key, 1, true) then forced = true break end
 	end
-	for _, key in ipairs(C.NO_NOTIFY_AREAS) do
-		if norm:find(key, 1, true) then return false end
+	if not forced then
+		for _, key in ipairs(C.NO_NOTIFY_AREAS) do
+			if norm:find(key, 1, true) then allowed = false break end
+		end
 	end
-	return true
+	areaOk[area] = allowed
+	return allowed
 end
-
-local function byField(field)
-	return function(a, b)
-		local ua, ub = a.status == "unavailable", b.status == "unavailable"
-		if ua ~= ub then return not ua end
-		if a[field] == b[field] then return tostring(a.uid) < tostring(b.uid) end
-		return a[field] > b[field]
-	end
-end
-for _, s in ipairs(SORTS) do s.compare = byField(s.field) end
 
 --==================================================
 -- ESTADO
 --==================================================
-local eggs, sortIndex = {}, 1
+local eggs = {}
 local isLoading, autoRefresh = false, true
 local radarOn = C.RELAY_CONFIGURED
 _G.EggHunterSent = _G.EggHunterSent or {}
@@ -1049,28 +945,9 @@ local function render()
 		end
 	end
 
-	local total = #eggs
-	local blocked = total - availableCount
-	local shown = math.min(total, C.MAX_CARDS)
-	UI.setStats(
-		tostring(availableCount),
-		best and ("$" .. formatMoney(best.moneyRaw) .. "/s") or "—",
-		string.format("Top %d de %d%s", shown, total, blocked > 0 and (" • " .. blocked .. " no disp.") or ""),
-		total == 0
-	)
-	UI.setSort(sortIndex)
-
-	if UI.minimized or UI.lite then return end -- en modo lite no hay tarjetas: me ahorro ordenar y dibujar
-
-	local sorted = table.clone(eggs)
-	table.sort(sorted, SORTS[sortIndex].compare)
-	UI.renderCards(table.move(sorted, 1, shown, 1, {}))
+	UI.setStats(tostring(availableCount), best and ("$" .. formatMoney(best.moneyRaw) .. "/s") or "—")
 end
 
-UI.onSort = function(i)
-	sortIndex = i
-	render()
-end
 UI.onMinimize = function(minimized)
 	if not minimized then render() end
 end
@@ -1162,7 +1039,7 @@ end
 local lastEggKeys
 local function trackChanges(list)
 	-- Ya calibrado: no hace falta comparar listas en cada escaneo
-	if state.cycleOffset ~= nil and not C.CYCLE_DEBUG then
+	if state.cycleOffset ~= nil then
 		lastEggKeys = nil
 		return
 	end
@@ -1175,11 +1052,6 @@ local function trackChanges(list)
 
 	if lastEggKeys and newCount > 0 then
 		local phase = serverClock() % C.CYCLE_SECONDS
-
-		if C.CYCLE_DEBUG then
-			print(string.format("[EggHunter] +%d huevos nuevos | hora UTC %s | seg%%%d = %d",
-				newCount, os.date("!%H:%M:%S", math.floor(serverClock())), C.CYCLE_SECONDS, math.floor(phase)))
-		end
 
 		if C.CYCLE_MODE == "auto" and state.cycleOffset == nil and newCount >= C.MIN_NEW_FOR_SAMPLE then
 			table.insert(cycleSamples, phase)
@@ -1212,24 +1084,9 @@ local function buildList(records)
 	local fresh, now = {}, serverClock()
 	for _, egg in pairs(records) do
 		if type(egg) == "table" then
-			if C.VALIDATION_DEBUG and egg.State == nil and not _G.EggDbgDone then
-				_G.EggDbgDone = true
-				local parts = {}
-				for k, v in pairs(egg) do
-					parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
-				end
-				print("[EggHunter] huevo sin State:", table.concat(parts, ", "))
-			end
-
 			local okEgg, built = pcall(buildEgg, egg, now)
 			if okEgg then
-				if built.status == "unknown" and C.DROP_UNKNOWN_STATE then
-					if C.VALIDATION_DEBUG then
-						print("[EggHunter] ignorado (sin estado válido):", built.name, tostring(built.uid), built.reason)
-					end
-				else
-					fresh[#fresh + 1] = built
-				end
+				fresh[#fresh + 1] = built
 			else
 				warn("[EggHunter] huevo ignorado:", built)
 			end
@@ -1251,15 +1108,6 @@ local function pullEggsRaw(timeout)
 	if not ok or type(data) ~= "table" then
 		snapshotRemote = nil
 		return nil, "Respuesta inválida del servidor"
-	end
-
-	if C.VALIDATION_DEBUG and not _G.EggDbgSnap then
-		_G.EggDbgSnap = true
-		local keys = {}
-		for k, v in pairs(data) do
-			keys[#keys + 1] = tostring(k) .. "=" .. (type(v) == "table" and "table" or tostring(v))
-		end
-		print("[EggHunter] snapshot:", table.concat(keys, ", "))
 	end
 
 	return buildList(data.Records or data.records or data)
@@ -1392,21 +1240,8 @@ local function revalidate(candidates, skipSettle)
 	local valid = {}
 	for _, old in ipairs(candidates) do
 		local now = byUid[tostring(old.uid)]
-		local why
-		if not now then
-			why = "ya no está en el servidor"
-		elseif now.version ~= old.version then
-			why = string.format("cambió (v%d -> v%d)", old.version, now.version)
-		elseif not isNotifiable(now) then
-			why = now.reason or "no disponible"
-		end
-		if why then
-			if C.VALIDATION_DEBUG then
-				print(string.format("[EggHunter] descartado antes de avisar: %s (%s) -> %s", old.name, tostring(old.uid), why))
-			end
-		else
-			table.insert(valid, now)
-		end
+		-- sigue valiendo solo si está, no cambió de versión y sigue disponible
+		if now and now.version == old.version and isNotifiable(now) then valid[#valid + 1] = now end
 	end
 	return valid
 end
@@ -1650,48 +1485,6 @@ local function isBad(id)
 	return false
 end
 
---==================================================
--- CLAIM MULTI-BOT
---==================================================
-local function claimServer(serverId)
-	if not C.CLAIM_ENABLED or not httpRequest or C.RELAY_URL == "" then return true end
-	local res = safeRequest({
-		Url = C.RELAY_URL .. "/api/claim",
-		Method = "POST",
-		Headers = { ["Content-Type"] = "application/json" },
-		Body = HttpService:JSONEncode({
-			key = C.RELAY_KEY,
-			serverId = tostring(serverId),
-			botId = BOT_ID,
-			ttl = C.CLAIM_TTL,
-		}),
-	}, 8)
-	if not res then return true end
-	local code = res.StatusCode or 0
-	if code == 200 then return true end
-	if code == 409 then return false end
-	if code == 404 or code == 405 then
-		C.CLAIM_ENABLED = false
-		print("[EggHunter] Worker sin /api/claim → solo jitter multi-bot")
-		return true
-	end
-	return true
-end
-
-local function releaseServer(serverId)
-	if not C.CLAIM_ENABLED or not httpRequest or C.RELAY_URL == "" or not serverId then return end
-	task.spawn(safeRequest, {
-		Url = C.RELAY_URL .. "/api/claim/release",
-		Method = "POST",
-		Headers = { ["Content-Type"] = "application/json" },
-		Body = HttpService:JSONEncode({
-			key = C.RELAY_KEY,
-			serverId = tostring(serverId),
-			botId = BOT_ID,
-		}),
-	}, 8)
-end
-
 -- Guardado con "debounce": agrupa escrituras. saveState(true) escribe de inmediato.
 local saveDirty, saveScheduled = false, false
 function saveState(immediate)
@@ -1736,7 +1529,7 @@ local function loadState()
 						state.serverList, state.serverListAt = d.serverList, d.serverListAt
 					end
 					if type(d.blockedUntil) == "number" then state.blockedUntil = d.blockedUntil end
-					if type(d.pickedId) == "string" then state.pickedId = d.pickedId end
+					if type(d.lastHopAt) == "number" then state.lastHopAt = d.lastHopAt end
 					if type(d.placeId) == "number" then state.placeId = d.placeId end
 					if type(d.pricesAt) == "number" then state.pricesAt = d.pricesAt end
 					state.huntActive = false
@@ -1760,17 +1553,6 @@ local function loadState()
 	saveState()
 end
 loadState()
-
--- Marco este servidor como ocupado para que otros bots no entren.
--- Si llegué por /api/claim/pick, el Worker ya lo reservó antes del salto: no se repite.
-if game.JobId ~= "" then
-	if state.pickedId == game.JobId then
-		state.pickedId = nil
-		saveState()
-	else
-		task.spawn(claimServer, game.JobId)
-	end
-end
 
 -- Refresca precios.lua en segundo plano (se usa en el próximo arranque, o sea, en el próximo salto)
 task.spawn(function()
@@ -1961,55 +1743,6 @@ local TIERS = {
 	function(s) return true end, -- (todos pasan por usable(): ninguno está vacío)
 }
 
--- Reserva un servidor de la lista (ya ordenada por preferencia).
--- Devuelve: servidor, error, reservado
-local function claimPick(list)
-	if not C.CLAIM_ENABLED or not httpRequest or C.RELAY_URL == "" then return list[1] end
-
-	if C.PICK_ENABLED then
-		local ids = {}
-		for i = 1, math.min(#list, C.PICK_BATCH) do ids[i] = list[i].id end
-
-		local res = safeRequest({
-			Url = C.RELAY_URL .. "/api/claim/pick",
-			Method = "POST",
-			Headers = { ["Content-Type"] = "application/json" },
-			Body = HttpService:JSONEncode({ key = C.RELAY_KEY, botId = BOT_ID, ids = ids, ttl = C.CLAIM_TTL }),
-		}, 10)
-		if not res then
-			return list[1] -- sin respuesta: no bloqueo el salto
-		end
-
-		local code = res.StatusCode or 0
-		if code == 200 then
-			local okJ, data = pcall(function() return HttpService:JSONDecode(res.Body) end)
-			if okJ and type(data) == "table" and type(data.serverId) == "string" then
-				for _, s in ipairs(list) do
-					if s.id == data.serverId then return s, nil, true end
-				end
-				return { id = data.serverId, playing = 0, maxPlayers = 0 }, nil, true
-			end
-			return list[1]
-		elseif code == 409 then
-			-- todos reclamados por otros bots: los evito ~2 min
-			for _, id in ipairs(ids) do badServers[id] = os.clock() - C.BAD_SERVER_TTL + 120 end
-			return nil, "todos los candidatos están reclamados por otros bots"
-		elseif code == 404 or code == 405 then
-			C.PICK_ENABLED = false
-			print("[EggHunter] Worker sin /api/claim/pick → claim individual")
-		else
-			return list[1] -- error temporal del Worker (403, 429, 5xx): sigo sin claim
-		end
-	end
-
-	-- Respaldo (Worker antiguo): claim de uno en uno
-	for i = 1, math.min(#list, 6) do
-		if claimServer(list[i].id) then return list[i], nil, true end
-		badServers[list[i].id] = os.clock() - C.BAD_SERVER_TTL + 120
-	end
-	return nil, "servidor reclamado por otro bot"
-end
-
 local function pickServer()
 	local waited = 0
 	while fetching and waited < 15 do waited += task.wait(0.2) end
@@ -2049,8 +1782,7 @@ local function pickServer()
 		return nil, "Sin servidores de " .. C.MIN_PLAYERS .. "-" .. C.MAX_PLAYERS_HARD .. " jugadores, pido otra lista"
 	end
 
-	local server, err, claimed = claimPick(ordered)
-	if not server then return nil, err or "Todos los servidores están reclamados" end
+	local server = ordered[1]
 
 	for i, s in ipairs(serverCache) do
 		if s.id == server.id then
@@ -2058,7 +1790,7 @@ local function pickServer()
 			break
 		end
 	end
-	return server, nil, claimed
+	return server
 end
 
 -- Cuerpo del salto (corre protegido con pcall dentro de hopServer)
@@ -2068,26 +1800,20 @@ local function doHop(myToken)
 
 	if not useRandom then
 		setHop("Buscando servidor...", THEME.Cyan)
-		local err, claimed
-		server, err, claimed = pickServer()
+		local err
+		server, err = pickServer()
 
-		-- Si el vigilante reinició este salto mientras esperaba, suelto la reserva y salgo
-		if hopToken ~= myToken then
-			if server and claimed then releaseServer(server.id) end
-			return
-		end
+		-- Si el vigilante reinició este salto mientras esperaba, salgo
+		if hopToken ~= myToken then return end
 
 		if server and teleportFails >= C.FAILS_BEFORE_RANDOM then
-			-- Varios teleports seguidos fallaron: devuelvo la reserva y pruebo uno aleatorio
-			releaseServer(server.id)
+			-- Varios teleports seguidos fallaron: pruebo uno aleatorio
 			server = nil
 			useRandom = true
 			setHop("Varios errores de teleport: salto aleatorio", THEME.Warn)
 		elseif server then
 			pickFails = 0
 			state.visited[server.id] = os.time()
-			-- si el Worker ya lo reservó, al llegar no hace falta reservarlo otra vez
-			state.pickedId = claimed and server.id or nil
 			saveState()
 		else
 			pickFails += 1
@@ -2109,6 +1835,7 @@ local function doHop(myToken)
 	fastRetry = false
 	currentTarget = server and server.id or nil
 	hopStage = "teleport"
+	state.lastHopAt = os.time()
 	saveState(true) -- vacío el estado a disco antes de salir (si no, se perdería al cambiar de servidor)
 
 	local ok, perr
@@ -2140,7 +1867,7 @@ local function doHop(myToken)
 	task.delay(C.TELEPORT_WAIT, function()
 		if UI.alive() and hopping and hopToken == myToken then
 			hopping = false
-			-- 45 s y no entró: ese servidor no responde. Se marca malo y se deja reservado para que otros bots lo eviten
+			-- 45 s y no entró: ese servidor no responde, se marca malo
 			if currentTarget then H.markBad(currentTarget) end
 			hopRetryAt = os.clock() + C.HOP_RETRY_SECONDS
 		end
@@ -2211,13 +1938,8 @@ table.insert(connections, TeleportService.TeleportInitFailed:Connect(function(pl
 		return
 	end
 
-	if currentTarget then
-		if result == Enum.TeleportResult.Flooded then
-			releaseServer(currentTarget) -- el servidor no tiene la culpa: fui yo saltando muy rápido
-		else
-			H.markBad(currentTarget)     -- sin soltar la reserva: los demás bots también lo evitan un rato
-		end
-	end
+	-- Flooded no es culpa del servidor (fui yo saltando muy rápido): ese no se marca como malo
+	if currentTarget and result ~= Enum.TeleportResult.Flooded then H.markBad(currentTarget) end
 
 	local wait
 	if result == Enum.TeleportResult.Flooded then
@@ -2265,13 +1987,7 @@ local function logDisconnect(source, code, msg)
 		os.date("%Y-%m-%d %H:%M:%S"), tostring(source), tostring(code), tostring(msg),
 		tostring(game.JobId), tostring(botMode), tostring(currentTarget))
 	warn("[EggHunter] Desconexión detectada: " .. line)
-	if canFile and C.DISCONNECT_LOG ~= "" then
-		pcall(function()
-			local old = isfile(C.DISCONNECT_LOG) and readfile(C.DISCONNECT_LOG) or ""
-			if #old > 20000 then old = old:sub(-10000) end
-			writefile(C.DISCONNECT_LOG, old .. line .. "\n")
-		end)
-	end
+	if C.DISCONNECT_LOG ~= "" then __appendLog(C.DISCONNECT_LOG, line, 20000, 10000) end
 end
 
 -- Pulsa el botón "Reintentar / Reconectar" del cartel de error (mejor esfuerzo). Devuelve true si lo pulsó.
@@ -2538,10 +2254,11 @@ local function huntTick()
 		return
 	end
 
+	local rareHere = hasRareHere()
 	if scanRevision ~= confirmedScanRevision then
 		confirmedScanRevision = scanRevision
 		local fresh = scannedOnce and (os.clock() - lastScan.at) < 25
-		if fresh and hasRareHere() then
+		if fresh and rareHere then
 			rareConfirmCount += 1
 			dryCount = 0
 		else
@@ -2554,9 +2271,11 @@ local function huntTick()
 		end
 	end
 	local rareConfirmed = rareConfirmCount >= 2 and scannedOnce
-		and (os.clock() - lastScan.at) < 25 and hasRareHere()
+		and (os.clock() - lastScan.at) < 25 and rareHere
+	-- (v5.0) servidor ya lleno de huevos: con 1 escaneo sin raro alcanza; si no, se piden los de siempre
+	local dryNeeded = (#eggs >= math.ceil(C.EXPECTED_EGGS * C.FILL_RATIO)) and C.DRY_SCANS_FULL or C.DRY_SCANS_NEEDED
 	local dryConfirmed = C.HOP_WHEN_DRY and not rareConfirmed
-		and dryCount >= C.DRY_SCANS_NEEDED and scannedOnce
+		and dryCount >= dryNeeded and scannedOnce
 
 	-- Salió un raro: este ciclo se busca con la ventana larga (aunque ya estuviera descansando)
 	if rareConfirmed and phase and not foundCycle then
@@ -2629,8 +2348,13 @@ local function huntTick()
 		else
 			if not hopAt then
 				local base = fastRetry and 1 or (rareConfirmed and C.HOP_DELAY_SECONDS or C.DRY_HOP_DELAY)
-				local jitter = math.random() * (C.HOP_JITTER or 0)
+				local jitter = math.random() * ((rareConfirmed and C.HOP_JITTER or C.DRY_HOP_JITTER) or 0)
 				hopAt = os.clock() + base + jitter
+				-- (v5.0) piso anti-"Flooded": no menos de MIN_HOP_INTERVAL s desde el salto anterior (aunque fuera en otro servidor)
+				local sinceHop = os.time() - (state.lastHopAt or 0)
+				if sinceHop >= 0 and sinceHop < C.MIN_HOP_INTERVAL then
+					hopAt = math.max(hopAt, os.clock() + (C.MIN_HOP_INTERVAL - sinceHop))
+				end
 				hopCap = hopAt + C.NOTIFY_HOP_GRACE
 			end
 			if rareConfirmed and (sending or isLoading or hasPendingNotify()) then
@@ -2796,7 +2520,6 @@ end)
 
 UI.setAuto(autoRefresh)
 applyHopState()
-UI.setSort(sortIndex)
 applyLowPower()
 
 if state.autoHop then
