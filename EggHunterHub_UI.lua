@@ -1,7 +1,8 @@
 --[[
-	EGG HUNTER HUB - DISEÑO (UI) v5.2
+	EGG HUNTER HUB - DISEÑO (UI) v5.4
 	Va en la carpeta workspace del ejecutor como EggHunterHub_UI.lua; lo carga EggHunterHub.lua.
 	Solo interfaz, sin lógica: panel compacto con estado, AUTO HOP, SALTAR, AUTO y ACTUALIZAR.
+	Punto de enlace (arriba a la derecha): verde = el Worker responde, rojo = hay un problema, gris = sin datos aún.
 ]]
 
 return function()
@@ -165,6 +166,15 @@ return function()
 		TextColor3 = THEME.Cyan,
 	})
 
+	-- Punto de enlace con el Worker (lo cambia UI.setLink)
+	local LinkDot = style(new("Frame", {
+		Name = "LinkDot",
+		Size = UDim2.fromOffset(8, 8),
+		Position = UDim2.new(1, -84, 0, 19),
+		BackgroundColor3 = THEME.Muted,
+		BorderSizePixel = 0,
+	}, Header), 4)
+
 	local MinBtn = flat(Header, "—", OFF_COLOR, UDim2.fromOffset(28, 28), UDim2.new(1, -66, 0, 9), 14)
 	local CloseBtn = flat(Header, "×", THEME.Red, UDim2.fromOffset(28, 28), UDim2.new(1, -34, 0, 9), 16)
 
@@ -210,20 +220,27 @@ return function()
 
 	-- Arrastre: solo escucha el movimiento mientras se arrastra de verdad
 	do
-		local dragging, dragStart, startPos, moveConn
+		local dragging, dragStart, startPos, moveConn, endConn
 		local function stopDrag()
 			dragging = false
 			if moveConn then moveConn:Disconnect() moveConn = nil end
+			if endConn then endConn:Disconnect() endConn = nil end
 		end
 
 		Header.InputBegan:Connect(function(input)
 			local t = input.UserInputType
 			if t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then return end
+			if dragging and t == Enum.UserInputType.Touch then return end -- un segundo dedo no cuenta
+			stopDrag()
 			dragging, dragStart, startPos = true, input.Position, Main.Position
-			if moveConn then moveConn:Disconnect() end
 			moveConn = UserInputService.InputChanged:Connect(function(i)
-				local ty = i.UserInputType
-				if dragging and (ty == Enum.UserInputType.MouseMovement or ty == Enum.UserInputType.Touch) then
+				local same
+				if t == Enum.UserInputType.Touch then
+					same = i == input -- solo el dedo que empezó a arrastrar
+				else
+					same = i.UserInputType == Enum.UserInputType.MouseMovement
+				end
+				if dragging and same then
 					local delta = i.Position - dragStart
 					Main.Position = UDim2.new(
 						startPos.X.Scale, startPos.X.Offset + delta.X,
@@ -231,8 +248,9 @@ return function()
 					)
 				end
 			end)
-			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End then stopDrag() end
+			endConn = input.Changed:Connect(function()
+				local s = input.UserInputState
+				if s == Enum.UserInputState.End or s == Enum.UserInputState.Cancel then stopDrag() end
 			end)
 		end)
 		ScreenGui.Destroying:Connect(stopDrag)
@@ -254,6 +272,10 @@ return function()
 	function UI.setAuto(on)
 		AutoBtn.BackgroundColor3 = on and THEME.Green or OFF_COLOR
 		Dot.BackgroundColor3 = on and THEME.Green or THEME.Muted
+	end
+	function UI.setLink(ok, text)
+		LinkDot.BackgroundColor3 = ok and THEME.Green or THEME.Red
+		LinkDot:SetAttribute("status", tostring(text or ""))
 	end
 	function UI.setAutoHop(on)
 		AutoHopBtn.BackgroundColor3 = on and THEME.Purple or OFF_COLOR

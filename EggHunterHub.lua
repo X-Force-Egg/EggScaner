@@ -1,17 +1,16 @@
 --[[
-  EGG HUNTER HUB v5.2 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v5.8 - lógica (el diseño va en EggHunterHub_UI.lua)
 
-  v5.2: solo panel compacto (se quitó el diseño con tarjetas).
-  v5.1: sin broker de reservas (el Worker ya no reserva), sin código de depuración ni comentarios históricos,
-    zonas de aviso en caché y un solo cálculo de "raro aquí" por segundo. Archivo más chico = baja y compila más rápido en cada salto.
+  Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
+  (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
 
   INSTALACIÓN:
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
-    2) EggHunterHub.lua  -> carpeta autoexec (este archivo)
+    2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
 ]]
 
--- LANZADOR (v4.4): el autoexec nunca se queda viejo. Si ya hay una copia local en workspace
+-- LANZADOR: el autoexec nunca se queda viejo. Si ya hay una copia local en workspace
 -- (EggHunterHub.lua, la que se actualiza sola desde GitHub) se corre esa y esta copia se retira.
 -- Si no hay copia local (primera vez) o está dañada, sigue con este mismo archivo.
 -- Cuando el script lo arranca el código encolado (queue_on_teleport), este paso se salta (_G.EggHunterLocalRun).
@@ -48,7 +47,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v5.2 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v5.8 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -58,6 +57,9 @@ do
 			or (type(syn) == "table" and type(syn.request) == "function")
 			or (type(http) == "table" and type(http.request) == "function"))))
 end
+
+-- Limpia un arranque que falló a medias (lo llena __main al tomar el control)
+local bootCleanup
 
 local function __main()
 
@@ -73,7 +75,6 @@ local TeleportService = game:GetService("TeleportService")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 local RunService = game:GetService("RunService")
-local okCoreGui, CoreGui = pcall(game.GetService, game, "CoreGui")
 
 local LocalPlayer = Players.LocalPlayer
 while not LocalPlayer do
@@ -86,7 +87,6 @@ do
 	local prev = _G.EggHunterBootAt
 	if type(prev) == "number" and os.clock() - prev >= 0 and os.clock() - prev < 8 then
 		-- Otra copia (autoexec / queue_on_teleport) está arrancando: espero a ver si le sale bien.
-		-- Antes esta copia se cancelaba sin más, y si la primera fallaba no arrancaba ninguna.
 		__log("Hay otra copia arrancando, espero a ver si le sale bien...")
 		task.wait(15)
 		if _G.EggHunterInstance ~= nil then
@@ -107,7 +107,7 @@ end
 -- En autoexec temprano PlayerGui puede no existir todavía
 pcall(function() LocalPlayer:WaitForChild("PlayerGui", 30) end)
 
--- Identidad estable del bot (antes era el JobId, que cambia en cada salto)
+-- Identidad estable del bot
 local BOT_ID = tostring(LocalPlayer.UserId)
 local canFile = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
 local ARRIVED_AT = os.clock() -- momento en que este script arrancó en este servidor
@@ -134,25 +134,20 @@ C.UI_FILE = "EggHunterHub_UI.lua"
 C.AUTO_REFRESH_SECONDS = 4
 C.FAST_RETRY_SECONDS = 1.5
 
--- Arranque / robustez (v4.0)
+-- Arranque / robustez
 C.PLACE_ID = 0                 -- 0 = aprende solo el PlaceId del juego de huevos; o pon el número exacto
 C.QUEUE_ON_BOOT = true         -- se encola para el siguiente teleport apenas arranca
-C.REJOIN_ON_NETWORK_LOSS = true -- también reconecta si se cae la red/conexión (no solo con cartel)
-C.DISCONNECT_LOG = "EggHunterHub_disconnects.log" -- "" = no guardar registro
-C.AUTO_REJOIN = true           -- si te desconectan, vuelve a entrar solo (solo con salto automático activo)
 C.HTTP_TIMEOUT = 12            -- tiempo límite de cualquier petición HTTP
 C.HOP_STUCK_SECONDS = 45       -- si buscar servidor tarda más que esto, se reinicia el salto
 C.STUCK_HOP_SECONDS = 75       -- sin ningún escaneo bueno en este tiempo = salta de servidor
 C.SAVE_DEBOUNCE = 0.7          -- agrupa escrituras del archivo de estado
 C.PRICE_REFRESH_SECONDS = 6 * 3600
 C.KEY_FILE = "EggHunterHub_key.txt"
-C.UPDATE_CHECK_SECONDS = 1200  -- (v5.0) cada cuánto revisa GitHub si hay versión nueva (0 = en cada salto, como antes)
+C.UPDATE_CHECK_SECONDS = 1200  -- cada cuánto revisa GitHub si hay versión nueva (0 = en cada salto)
 
 -- Bajo consumo (recomendado para bots 24/7). La UI del hub sigue visible.
 C.LOW_POWER_MODE = true        -- apaga el render 3D (pantalla del juego en negro); pon false si quieres verlo
 C.FPS_CAP = 20                 -- límite de FPS en bajo consumo (si tu ejecutor tiene setfpscap)
-
--- Rendimiento de UI
 
 -- Frescura / disponibilidad
 C.AVAILABLE_STATES = { Slot = true, Dropped = true }
@@ -176,15 +171,13 @@ C.SCRIPT_URL = "https://raw.githubusercontent.com/X-Force-Egg/EggScaner/main/Egg
 C.HOP_DELAY_SECONDS = 4
 C.HOP_JITTER = 2
 C.SCAN_TIMEOUT = 25
-C.RARE_MIN_VALUE = 0
-C.HUNT_IDLE_SECONDS = 300
-C.MIN_PLAYERS = 1              -- (v4.7) mínimo real: nunca se salta a un servidor con menos jugadores que esto (0 = vacío/muriendo)
-C.PREFER_MIN_PLAYERS = 2       -- (v4.7) primero se intentan servidores con al menos tantos jugadores
+C.MIN_PLAYERS = 1              -- mínimo real: nunca se salta a un servidor con menos jugadores que esto (0 = vacío/muriendo)
+C.PREFER_MIN_PLAYERS = 2       -- primero se intentan servidores con al menos tantos jugadores
 C.MAX_PLAYERS_PREF = 5
 C.MAX_PLAYERS_HARD = 7
 C.HOP_PAGES = 2
 C.LIST_MAX_AGE = 20
-C.CACHE_SECONDS = 30            -- (v4.7) antes 60: una lista vieja trae servidores ya muertos
+C.CACHE_SECONDS = 30            -- una lista vieja trae servidores ya muertos
 C.PICK_FAILS_BEFORE_RANDOM = 5
 C.MIN_FREE_SLOTS = 1
 C.VISITED_TTL = 1800
@@ -194,38 +187,36 @@ C.TELEPORT_WAIT = 45
 C.BAD_SERVER_TTL = 900
 C.HOP_MODE = "list"
 C.FAILS_BEFORE_RANDOM = 3
-C.LEGACY_SAVE_FILE = "EggHunterHub_state.json"                 -- archivo antiguo (compartido): solo se lee para migrar
 C.SAVE_FILE = "EggHunterHub_state_" .. BOT_ID .. ".json"       -- un archivo por cuenta
-C.MAX_STAY_SECONDS = 900       -- red de seguridad: nunca más de esto en el mismo servidor
+C.MAX_STAY_SECONDS = 480       -- red de seguridad: nunca más de esto en el mismo servidor (el Worker lo da por atascado a los 10 min: el bot se arregla solo antes)
 C.CALIBRATION_MAX_STAY = 420   -- calibrando: máximo en un servidor; luego sigue en otro (las muestras se guardan)
 
 -- Salto cuando NO hay raro (true = sigue buscando en otros servidores durante la ventana)
 C.HOP_WHEN_DRY = true
-C.DRY_HOP_DELAY = 2            -- (v5.0) antes 3.5
-C.DRY_HOP_JITTER = 1           -- (v5.0) variación al azar del salto sin raro (antes usaba HOP_JITTER)
+C.DRY_HOP_DELAY = 2            --
+C.DRY_HOP_JITTER = 1           -- variación al azar del salto sin raro
 C.DRY_SCANS_NEEDED = 2
-C.DRY_SCANS_FULL = 1           -- (v5.0) con el servidor ya lleno (EXPECTED_EGGS x FILL_RATIO) basta 1 escaneo sin raro
-C.MIN_HOP_INTERVAL = 10        -- (v5.0) piso anti-"Flooded": segundos mínimos entre un salto normal y el siguiente
+C.DRY_SCANS_FULL = 1           -- con el servidor ya lleno (EXPECTED_EGGS x FILL_RATIO) basta 1 escaneo sin raro
+C.MIN_HOP_INTERVAL = 10        -- piso anti-"Flooded": segundos mínimos entre un salto normal y el siguiente
 C.DRY_MIN_EGGS = 10
 C.DRY_LOAD_GRACE = 12
 C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
--- Worker compartido (v4.1)
-C.VERSION = "5.2"
+-- Worker compartido
+C.VERSION = "5.8"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
 C.HEARTBEAT_SECONDS = 60       -- el Worker puede cambiarlo; esto es solo el valor inicial
 
--- Descanso ligero (v4.1): cuando ya no hay nada que buscar hasta la próxima renovación
+-- Descanso ligero: cuando ya no hay nada que buscar hasta la próxima renovación
 C.REST_SCAN_SECONDS = 12       -- escaneo más lento mientras descansa
 C.REST_WAKE_BEFORE = 20        -- vuelve al ritmo normal estos segundos antes de la renovación
 C.REST_UI_STEP = 5             -- el contador del descanso se actualiza cada tantos segundos
 C.REST_PREFETCH_BEFORE = 15    -- pide la lista de servidores estos segundos antes de despertar
 C.HEARTBEAT_REST_SECONDS = 90  -- latido más espaciado mientras descansa
 
-C.AUTO_DISMISS_ERRORS = true
 C.PICK_BATCH = 25        -- cuántos candidatos se arman al elegir servidor
 C.HOLD_IF_ALONE = true
 
@@ -241,11 +232,12 @@ C.CYCLE_RESET = false
 
 -- Radar (Worker)
 C.RELAY_URL = "https://egg-radar.danielgamas83.workers.dev"
-C.RELAY_KEY = "Adrian2230@"
+C.RELAY_KEY = ""               -- NO la escribas aquí: este archivo se sube a GitHub. Va en EggHunterHub_key.txt (workspace)
 C.NOTIFY_RARITIES = { Secret = true, Eternal = true, Divine = true }
-C.MIN_NOTIFY_VALUE = 300e6
+C.MIN_NOTIFY_VALUE = 500e6
+C.RARE_MIN_VALUE = C.MIN_NOTIFY_VALUE -- "raro aquí" = lo mismo que se avisa
 
--- (v4.9) Zonas VIEJAS que NO avisan. Todo lo demás avisa:
+-- Zonas VIEJAS que NO avisan. Todo lo demás avisa:
 -- Cosmic, Cherry Blossom, Tundra, Alien y cualquier zona nueva que agreguen. Se reconocen por un trozo del
 -- nombre, sin importar mayúsculas, espacios o guiones.
 C.NO_NOTIFY_AREAS = { "forest", "lake", "desert", "jungle", "snow", "volcano", "abyss", "prehistoric", "storm" }
@@ -286,7 +278,7 @@ end
 --==================================================
 
 -- Ejecuta fn con tiempo límite. Devuelve: terminó(bool), ok(bool), resultado.
--- Seguro aunque fn falle al instante (antes eso dejaba el hilo colgado para siempre).
+-- Seguro aunque fn falle al instante.
 -- Úsalo solo dentro de hilos creados con task.spawn / task.delay.
 local function runWithTimeout(timeout, fn, onLate)
 	local thread = coroutine.running()
@@ -349,7 +341,7 @@ function H.verOf(src)
 	return maj * 1000 + min
 end
 
--- (v5.0) ¿toca revisar GitHub? Solo cada C.UPDATE_CHECK_SECONDS (antes se hacía en cada salto).
+-- ¿toca revisar GitHub? Solo cada C.UPDATE_CHECK_SECONDS.
 -- Si la revisión falla no se marca, así el siguiente salto vuelve a intentarlo.
 function H.updateDue(file)
 	if not canFile or C.UPDATE_CHECK_SECONDS <= 0 then return true end
@@ -460,7 +452,7 @@ local function verOf(src)
 	return maj * 1000 + min
 end
 
--- Solo revisa GitHub cada UPD_EVERY segundos (antes lo hacía en cada salto: una descarga y una compilación de más
+-- Solo revisa GitHub cada UPD_EVERY segundos (así no hay una descarga y una compilación de más
 -- justo cuando el bot está escaneando). Si la revisión falla no se marca, y el siguiente salto reintenta.
 local function updateDue()
 	if not files or UPD_EVERY <= 0 then return true end
@@ -515,6 +507,7 @@ for attempt = 1, 20 do
 	if fn then
 		local ok, err = pcall(fn)
 		if not ok then warn("[EggHunter] el arranque falló: " .. tostring(err)) end
+		if _G.EggHunterWrongPlace then break end -- otro juego: no se reintenta
 		task.wait(20)
 		if _G.EggHunterInstance ~= nil then
 			-- arrancó bien: esta versión pasa a ser la "última buena"
@@ -530,32 +523,23 @@ for attempt = 1, 20 do
 end
 ]], C.SCRIPT_URL, math.floor(C.UPDATE_CHECK_SECONDS))
 
-local queued = false
 local function ensureQueued()
-	if queued or not C.QUEUE_ON_BOOT or C.SCRIPT_URL == "" or type(queueOnTeleport) ~= "function" then return end
-	if pcall(queueOnTeleport, QUEUE_CODE) then queued = true end
+	if _G.EggHunterQueued or not C.QUEUE_ON_BOOT or C.SCRIPT_URL == "" or type(queueOnTeleport) ~= "function" then return end
+	if pcall(queueOnTeleport, QUEUE_CODE) then _G.EggHunterQueued = true end
 end
-ensureQueued()
 
--- Lee el estado: primero el archivo de esta cuenta y, si no existe, el antiguo (migración).
--- Si el JSON está dañado (dos clientes escribiendo a la vez, corte al teletransportar) rescata lo básico
+-- Lee el estado de esta cuenta. Si el JSON está dañado (corte al teletransportar) rescata lo básico
 -- en vez de arrancar con el salto automático apagado.
 function H.readState()
 	if not canFile then return nil end
-	local salvaged
-	for _, f in ipairs({ C.SAVE_FILE, C.LEGACY_SAVE_FILE }) do
-		local okR, raw = pcall(function() return isfile(f) and readfile(f) or nil end)
-		if okR and type(raw) == "string" and #raw > 2 then
-			local okJ, d = pcall(function() return HttpService:JSONDecode(raw) end)
-			if okJ and type(d) == "table" then return d end
-			if not salvaged then
-				salvaged = { autoHop = raw:find('"autoHop"%s*:%s*true') ~= nil }
-				local pid = raw:match('"placeId"%s*:%s*(%d+)')
-				if pid then salvaged.placeId = tonumber(pid) end
-			end
-		end
-	end
-	return salvaged
+	local okR, raw = pcall(function() return isfile(C.SAVE_FILE) and readfile(C.SAVE_FILE) or nil end)
+	if not (okR and type(raw) == "string" and #raw > 2) then return nil end
+	local okJ, d = pcall(function() return HttpService:JSONDecode(raw) end)
+	if okJ and type(d) == "table" then return d end
+	return {
+		autoHop = raw:find('"autoHop"%s*:%s*true') ~= nil,
+		placeId = tonumber(raw:match('"placeId"%s*:%s*(%d+)')),
+	}
 end
 
 -- No correr en otros juegos (si el autoexec está activo en todos): usa PLACE_ID o el PlaceId aprendido
@@ -570,9 +554,11 @@ do
 	local want = (C.PLACE_ID ~= 0) and C.PLACE_ID or savedPlace
 	if want and want ~= game.PlaceId then
 		abortBoot("este lugar (" .. tostring(game.PlaceId) .. ") no es el del juego de huevos (" .. tostring(want) .. ")")
+		_G.EggHunterWrongPlace = true
 		return
 	end
 end
+ensureQueued() -- solo en el juego de huevos
 
 --==================================================
 -- CARGA DEL DISEÑO
@@ -632,8 +618,10 @@ end
 
 -- La interfaz va envuelta: si un método de la UI falla, la lógica (escaneo, avisos, saltos) sigue en vez de caerse con ella.
 do
-	local uiOpts = { lite = true } -- (por si queda un diseño viejo en caché: que arme el panel compacto)
-	local okUI, uiRes = pcall(buildUI, uiOpts)
+	local okUI, uiRes = pcall(buildUI)
+	if okUI and not (type(uiRes) == "table" and uiRes.Gui) then
+		okUI, uiRes = false, "el diseño no devolvió la interfaz"
+	end
 	if not okUI and canFile then
 		-- El diseño (a lo mejor recién actualizado) truena al armarse: vuelve al último que funcionó
 		warn("[EggHunter] El diseño falló al armarse (" .. tostring(uiRes) .. "), pruebo el último que funcionó")
@@ -644,8 +632,8 @@ do
 			if not fnG then return end
 			local okM, builder = pcall(fnG)
 			if not (okM and type(builder) == "function") then return end
-			local okB, resB = pcall(builder, uiOpts)
-			if okB then
+			local okB, resB = pcall(builder)
+			if okB and type(resB) == "table" and resB.Gui then
 				okUI, uiRes = true, resB
 				writefile(C.UI_FILE, srcG) -- el bueno vuelve a ser el principal
 			end
@@ -686,6 +674,14 @@ local UI = setmetatable({}, {
 })
 local THEME, RARITIES, UNKNOWN_RARITY = UI.THEME, UI.RARITIES, UI.UNKNOWN_RARITY
 
+-- Punto de enlace con el Worker (verde = conectado, rojo = problema). Si el diseño es viejo y no lo trae, no pasa nada.
+function H.setLink(okLink, text)
+	local k = tostring(okLink) .. "|" .. tostring(text)
+	if k == H.lastLink then return end
+	H.lastLink = k
+	if type(H.ui.setLink) == "function" then UI.setLink(okLink, text) end
+end
+
 -- Solo toca la UI cuando el texto cambia de verdad (menos trabajo por segundo)
 local lastHopText, lastHopColor
 local function setHop(text, color)
@@ -709,8 +705,10 @@ end
 
 local PRICE_TABLE, RARITY_TABLE = {}, {}
 for _, entry in ipairs(PRICE_LIST) do
-	PRICE_TABLE[entry[2]] = entry[1]
-	RARITY_TABLE[entry[2]] = entry[3]
+	if type(entry) == "table" and entry[2] ~= nil then
+		PRICE_TABLE[entry[2]] = entry[1]
+		RARITY_TABLE[entry[2]] = entry[3]
+	end
 end
 
 --==================================================
@@ -829,7 +827,7 @@ local function isNotifiable(e)
 	return e.status == "available" or (e.status == "unknown" and C.NOTIFY_UNKNOWN_STATE)
 end
 
--- (v4.9) ¿Esta zona entra en los avisos? Solo se bloquean las zonas viejas de C.NO_NOTIFY_AREAS.
+-- ¿Esta zona entra en los avisos? Solo se bloquean las zonas viejas de C.NO_NOTIFY_AREAS.
 local areaOk = {}
 local function areaAllowed(e)
 	local area = tostring(e.area or "")
@@ -855,7 +853,6 @@ end
 --==================================================
 local eggs = {}
 local isLoading, autoRefresh = false, true
-local radarOn = C.RELAY_CONFIGURED
 _G.EggHunterSent = _G.EggHunterSent or {}
 local sentUids, sending = _G.EggHunterSent, false
 
@@ -872,8 +869,15 @@ end
 
 local connections = {}
 
+bootCleanup = function()
+	if _G.EggHunterInstance ~= INSTANCE_ID then return end
+	_G.EggHunterInstance = nil
+	for _, c in ipairs(connections) do pcall(function() c:Disconnect() end) end
+	pcall(function() UI.Gui:Destroy() end)
+end
+
 local scannedOnce = false
-local state = { autoHop = false, visited = {}, bad = {}, huntActive = false }
+local state = { autoHop = false, visited = {}, bad = {} }
 local cycleSamples = {}
 local saveState, pullEggs, commitEggs, cyclePhase
 
@@ -913,6 +917,7 @@ end
 
 if C.RELAY_KEY_MISSING then
 	setRadarStatus("Radar apagado: falta RELAY_KEY", 60)
+	H.setLink(false, "Falta la clave del Worker")
 end
 
 --==================================================
@@ -1135,29 +1140,13 @@ function pullEggs(timeout)
 	return list
 end
 
-local lastListSig
-local function listSignature(list)
-	local parts = table.create(#list)
-	for i, e in ipairs(list) do
-		parts[i] = eggKey(e) .. "|" .. e.version .. "|" .. e.status .. "|"
-			.. (e.age and math.floor(e.age / 10) or "-") .. "|" .. math.floor(e.moneyRaw)
-	end
-	table.sort(parts)
-	return table.concat(parts, ";")
-end
-
 function commitEggs(list)
 	pcall(trackChanges, list)
 	if lastCount > 0 and #list > lastCount then lastGrowAt = os.clock() end
 	lastCount = #list
 	eggs = list
 	scannedOnce = true
-
-	local sig = listSignature(list)
-	if sig ~= lastListSig then
-		lastListSig = sig
-		render()
-	end
+	render()
 end
 
 --==================================================
@@ -1212,16 +1201,15 @@ local function buildRelayEgg(e)
 	}
 end
 
-local function sendBatch(batch, force)
+local function sendBatch(batch)
 	local chunk = {}
 	for _, e in ipairs(batch) do table.insert(chunk, buildRelayEgg(e)) end
-	return post(C.RELAY_URL, { key = C.RELAY_KEY, botId = BOT_ID, force = force == true, eggs = chunk })
+	return post(C.RELAY_URL, { key = C.RELAY_KEY, botId = BOT_ID, eggs = chunk })
 end
 
 local function sendErrorText(code)
 	if code == 403 then return "clave incorrecta (403)" end
 	if code == 429 then return "límite del Worker (429)" end
-	if code == 502 then return "el Worker no pudo publicar el aviso (502)" end
 	if code == 500 then return "error interno del Worker (500)" end
 	if code == 400 then return "petición inválida (400)" end
 	if code == 0 then return "sin respuesta del Worker" end
@@ -1276,7 +1264,7 @@ local function deliver(pending)
 		end
 
 		if #claimed > 0 then
-			local okSend, code, body = sendBatch(claimed, false)
+			local okSend, code, body = sendBatch(claimed)
 			if not okSend then
 				-- Si falló (incluso sin respuesta) se libera para reintentar; el Worker deduplica
 				for _, e in ipairs(claimed) do sentUids[notifyKey(e)] = nil end
@@ -1297,7 +1285,7 @@ end
 local warnedUnknownRarity = {}
 
 local function notifyRadar(list)
-	if not radarOn or not C.RELAY_CONFIGURED or not httpRequest or sending then return end
+	if not C.RELAY_CONFIGURED or not httpRequest or sending then return end
 	if _G.EggHunterInstance ~= INSTANCE_ID then return end
 	if game.JobId == "" then return end -- sin JobId no hay link válido
 	if os.clock() < radarBlockedUntil then return end
@@ -1403,7 +1391,6 @@ local function scanOnce(manual)
 	if not list and #eggs > 0 and os.clock() - lastScan.at > C.STALE_CLEAR_SECONDS then
 		eggs = {}
 		lastCount = 0
-		lastListSig = nil
 		pcall(render)
 	end
 
@@ -1433,7 +1420,7 @@ local function loadEggs(manual)
 
 	task.spawn(function()
 		local okRun, list = pcall(scanOnce, manual)
-		-- Pase lo que pase, se libera el candado (antes un error lo dejaba pegado 30 s)
+		-- Pase lo que pase, se libera el candado
 		isLoading = false
 		if manual == true then pcall(UI.setRefreshing, false) end
 
@@ -1466,8 +1453,8 @@ local currentTarget = nil
 local hopToken = 0
 local hopStage, hopStartedAt = "idle", 0 -- "pick" = buscando servidor, "teleport" = ya mandé el teleport
 
--- (v4.7) Marca un servidor como malo y lo recuerda en el archivo de estado: el script se reinicia en cada
--- salto y antes se olvidaba de los servidores que ya habían fallado.
+-- Marca un servidor como malo y lo recuerda en el archivo de estado: el script se reinicia en cada
+-- salto y sin esto olvidaría los servidores que ya fallaron.
 function H.markBad(id)
 	if not id then return end
 	badServers[id] = os.clock()
@@ -1532,8 +1519,6 @@ local function loadState()
 					if type(d.lastHopAt) == "number" then state.lastHopAt = d.lastHopAt end
 					if type(d.placeId) == "number" then state.placeId = d.placeId end
 					if type(d.pricesAt) == "number" then state.pricesAt = d.pricesAt end
-					state.huntActive = false
-					if type(d.huntLastRare) == "number" then state.huntLastRare = d.huntLastRare end
 					if type(d.rareCycleStart) == "number" then state.rareCycleStart = d.rareCycleStart end
 				end
 			end
@@ -1602,7 +1587,7 @@ end
 
 local function usable(s)
 	local n = s.playing or 0
-	-- (v4.7) un servidor con 0 jugadores casi siempre está cerrándose y no contesta (error 279): nunca
+	-- un servidor con 0 jugadores casi siempre está cerrándose y no contesta (error 279): nunca
 	return n >= C.MIN_PLAYERS and n <= C.MAX_PLAYERS_HARD and (s.maxPlayers or 0) - n >= C.MIN_FREE_SLOTS
 end
 
@@ -1704,10 +1689,10 @@ local function fetchServers()
 	return list
 end
 
-local function refreshList(force)
+local function refreshList()
 	if fetching or not httpRequest then return end
 	if os.clock() < fetchBlockedUntil then return end
-	if not force and #serverCache > 0 and os.clock() - cacheAt < C.LIST_MAX_AGE then return end
+	if #serverCache > 0 and os.clock() - cacheAt < C.LIST_MAX_AGE then return end
 
 	fetching = true
 	local okRun, list, err, retryAfter = pcall(fetchServers)
@@ -1718,6 +1703,7 @@ local function refreshList(force)
 	end
 
 	if err == "limit" then
+		H.listErr = nil
 		rateLimitHits += 1
 		local wait = retryAfter and math.clamp(retryAfter + 2, 5, 180) or math.min(20 * rateLimitHits, 180)
 		fetchBlockedUntil = os.clock() + wait
@@ -1725,8 +1711,13 @@ local function refreshList(force)
 		saveState()
 		if #list > 0 then setCache(list) end
 	elseif #list > 0 then
+		H.listErr = nil
 		rateLimitHits = 0
 		setCache(list)
+	elseif err then
+		-- falló por otra cosa (sin internet, Worker y Roblox caídos...): espera un momento en vez de insistir cada 3 s
+		H.listErr = tostring(err)
+		fetchBlockedUntil = os.clock() + 5
 	end
 end
 
@@ -1750,7 +1741,9 @@ local function pickServer()
 
 	if #serverCache == 0 then
 		if os.clock() < fetchBlockedUntil then
-			return nil, string.format("Roblox limitó las consultas (%ds)", math.ceil(fetchBlockedUntil - os.clock()))
+			local secs = math.ceil(fetchBlockedUntil - os.clock())
+			if H.listErr then return nil, string.format("No pude pedir servidores (%s) • %ds", H.listErr, secs) end
+			return nil, string.format("Roblox limitó las consultas (%ds)", secs)
 		end
 		return nil, "Roblox no devolvió servidores"
 	end
@@ -1821,7 +1814,7 @@ local function doHop(myToken)
 				useRandom = true
 				setHop("Sin lista (" .. tostring(err) .. "): salto aleatorio", THEME.Warn)
 			else
-				setHop(tostring(err) .. " • reintento en 3s", THEME.Warn)
+				setHop(tostring(err) .. (state.autoHop and " • reintento en 3s" or " • toca SALTAR otra vez"), THEME.Warn)
 				hopRetryAt = os.clock() + 3
 				hopping = false
 				return
@@ -1858,7 +1851,7 @@ local function doHop(myToken)
 		if server then H.markBad(server.id) end
 		teleportFails += 1
 		fastRetry = true
-		setHop("Falló el teleport, probando otro servidor...", THEME.Warn)
+		setHop(state.autoHop and "Falló el teleport, probando otro servidor..." or "Falló el teleport: toca SALTAR otra vez", THEME.Warn)
 		hopRetryAt = os.clock() + 2
 		hopping = false
 		return
@@ -1870,6 +1863,7 @@ local function doHop(myToken)
 			-- 45 s y no entró: ese servidor no responde, se marca malo
 			if currentTarget then H.markBad(currentTarget) end
 			hopRetryAt = os.clock() + C.HOP_RETRY_SECONDS
+			if not state.autoHop then setHop("El servidor no respondió: toca SALTAR otra vez", THEME.Warn) end
 		end
 	end)
 end
@@ -1897,7 +1891,7 @@ local function hopServer()
 		local okRun, err = pcall(doHop, myToken)
 		if not okRun then
 			warn("[EggHunter] error al saltar:", err)
-			if hopToken == myToken and hopStage == "pick" then
+			if hopToken == myToken then
 				hopping = false
 				hopRetryAt = os.clock() + 3
 			end
@@ -1906,18 +1900,6 @@ local function hopServer()
 end
 
 local lastInitFailAt = 0
-
--- Cierra el cartel de error de teleport para que no tape la pantalla (mejor esfuerzo, depende del ejecutor)
-local function dismissErrorPrompt()
-	pcall(function() GuiService:ClearError() end)
-	pcall(function()
-		if not okCoreGui or not CoreGui then return end
-		local gui = CoreGui:FindFirstChild("RobloxPromptGui")
-		local overlay = gui and gui:FindFirstChild("promptOverlay")
-		local prompt = overlay and overlay:FindFirstChild("ErrorPrompt")
-		if prompt and prompt:IsA("GuiObject") then prompt.Visible = false end
-	end)
-end
 
 local SOFT_FAILS = {
 	[Enum.TeleportResult.GameFull] = true,
@@ -1931,7 +1913,6 @@ table.insert(connections, TeleportService.TeleportInitFailed:Connect(function(pl
 	local resultName = result and result.Name or "?"
 	warn("[EggHunter] TeleportInitFailed:", resultName, message)
 	lastInitFailAt = os.clock()
-	if C.AUTO_DISMISS_ERRORS then task.delay(0.4, dismissErrorPrompt) end
 
 	if result == Enum.TeleportResult.IsTeleporting then
 		setHop("Ya hay un teleport en curso, espero...", THEME.Warn)
@@ -1953,7 +1934,8 @@ table.insert(connections, TeleportService.TeleportInitFailed:Connect(function(pl
 		wait = math.min(1 + 2 * teleportFails, 15)
 	end
 
-	setHop(string.format("Teleport falló (%s), reintento en %ds", resultName, wait), THEME.Warn)
+	setHop(state.autoHop and string.format("Teleport falló (%s), reintento en %ds", resultName, wait)
+		or string.format("Teleport falló (%s): toca SALTAR otra vez", resultName), THEME.Warn)
 	hopRetryAt = os.clock() + wait
 	hopping = false
 end))
@@ -1963,7 +1945,6 @@ table.insert(connections, GuiService.ErrorMessageChanged:Connect(function()
 	local okC, code = pcall(function() return GuiService:GetErrorCode().Value end)
 	if not okC or code < 768 or code > 775 then return end
 	warn("[EggHunter] Error de teleport en pantalla:", code)
-	if C.AUTO_DISMISS_ERRORS then task.delay(0.4, dismissErrorPrompt) end
 
 	-- Si TeleportInitFailed ya lo manejó, no cuento el fallo dos veces
 	if os.clock() - lastInitFailAt < 3 then return end
@@ -1974,178 +1955,11 @@ table.insert(connections, GuiService.ErrorMessageChanged:Connect(function()
 	teleportFails += 1
 	fastRetry = true
 	local wait = math.min(1 + 2 * teleportFails, 15)
-	setHop(string.format("Error de teleport (%d), reintento en %ds", code, wait), THEME.Warn)
+	setHop(state.autoHop and string.format("Error de teleport (%d), reintento en %ds", code, wait)
+		or string.format("Error de teleport (%d): toca SALTAR otra vez", code), THEME.Warn)
 	hopRetryAt = os.clock() + wait
 	hopping = false
 end))
-
---==================================================
--- AUTO-RECONEXIÓN (desconexión / kick, NO errores de teleport)
---==================================================
-local function logDisconnect(source, code, msg)
-	local line = string.format("%s | %s | code=%s | %s | job=%s | modo=%s | destino=%s",
-		os.date("%Y-%m-%d %H:%M:%S"), tostring(source), tostring(code), tostring(msg),
-		tostring(game.JobId), tostring(botMode), tostring(currentTarget))
-	warn("[EggHunter] Desconexión detectada: " .. line)
-	if C.DISCONNECT_LOG ~= "" then __appendLog(C.DISCONNECT_LOG, line, 20000, 10000) end
-end
-
--- Pulsa el botón "Reintentar / Reconectar" del cartel de error (mejor esfuerzo). Devuelve true si lo pulsó.
-local RETRY_WORDS = { "reintent", "reconect", "retry", "reconnect" }
-local function pressRetryButton()
-	local pressed = false
-	pcall(function()
-		if not okCoreGui or not CoreGui then return end
-		local gui = CoreGui:FindFirstChild("RobloxPromptGui")
-		local overlay = gui and gui:FindFirstChild("promptOverlay")
-		if not overlay then return end
-		for _, d in ipairs(overlay:GetDescendants()) do
-			if d:IsA("GuiButton") then
-				local text = ""
-				if d:IsA("TextButton") then text = d.Text end
-				if text == "" then
-					for _, t in ipairs(d:GetDescendants()) do
-						if t:IsA("TextLabel") and t.Text ~= "" then text = t.Text break end
-					end
-				end
-				text = string.lower(text)
-				for _, w in ipairs(RETRY_WORDS) do
-					if text:find(w, 1, true) then
-						if type(firesignal) == "function" then
-							pcall(firesignal, d.MouseButton1Click)
-							pcall(firesignal, d.Activated)
-							pressed = true
-						elseif type(getconnections) == "function" then
-							for _, c in ipairs(getconnections(d.Activated)) do pcall(function() c:Fire() end) end
-							for _, c in ipairs(getconnections(d.MouseButton1Click)) do pcall(function() c:Fire() end) end
-							pressed = true
-						end
-						return
-					end
-				end
-			end
-		end
-	end)
-	return pressed
-end
-
-local rejoining = false
--- (v4.7) "No hay respuesta del servidor": el servidor al que iba no existe o está muerto.
--- "Reintentar" volvería al MISMO servidor, así que con estos códigos no se pulsa.
-H.CONNECT_FAIL = { [277] = true, [279] = true }
-
-local function startRejoin(source, code, msg)
-	if rejoining then return end
-	logDisconnect(source, code, msg)
-	if not state.autoHop then return end
-	rejoining = true
-	local errorAt = os.clock()
-	local connectFail = H.CONNECT_FAIL[code] == true
-
-	-- El teleport que estaba en vuelo ya terminó mal: lo doy por muerto (si no, esperaría los 45 s del temporizador)
-	if hopping and hopStage == "teleport" then
-		hopToken += 1
-		hopping = false
-	end
-	-- Error justo después de mi propio salto = el servidor al que iba está muerto o vacío: que nadie lo vuelva a elegir.
-	-- (la reserva en el Worker NO se suelta: así los demás bots también lo evitan)
-	if connectFail and currentTarget and os.clock() - lastTeleportAt < 120 then
-		H.markBad(currentTarget)
-		__log("Error " .. tostring(code) .. ": el servidor " .. tostring(currentTarget) .. " no respondió, queda marcado como malo")
-		currentTarget = nil
-	end
-	setHop(string.format("Error %s: busco otro servidor...", tostring(code)), THEME.Warn)
-	pcall(saveState, true)
-
-	task.spawn(function()
-		for attempt = 1, 40 do
-			task.wait(attempt == 1 and 3 or math.min(4 + attempt * 2, 25))
-			if _G.EggHunterInstance ~= INSTANCE_ID then break end
-			-- Si el servidor volvió a contestar escaneos, fue falsa alarma: dejo de reintentar
-			if lastScan.at > errorAt then break end
-			ensureQueued()
-
-			-- Un intento mío sigue en curso (buscando servidor o teleport recién mandado): no lo piso
-			local busy = hopping and os.clock() - math.max(hopStartedAt, lastTeleportAt) < C.TELEPORT_WAIT + 2
-			if not busy then
-				if hopping then hopToken += 1; hopping = false end -- se atascó: lo reinicio
-
-				-- "Reintentar": solo como último recurso y nunca con 279/277
-				local pressed = (not connectFail) and attempt % 4 == 0 and pressRetryButton()
-				if not pressed then
-					if httpRequest and attempt % 3 ~= 0 then
-						-- servidor NUEVO y con gente, elegido por el mismo sistema de saltos (lista fresca + reserva)
-						hopRetryAt, lastTeleportAt = 0, 0
-						hopServer()
-					else
-						-- que Roblox elija uno solo (no depende de mi lista)
-						lastTeleportAt = os.clock()
-						pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
-					end
-				end
-			end
-		end
-		rejoining = false
-	end)
-end
-
-local function currentErrorInfo()
-	local okC, code = pcall(function() return GuiService:GetErrorCode().Value end)
-	local okM, msg = pcall(function() return GuiService:GetErrorMessage() end)
-	return okC and code or 0, okM and msg or ""
-end
-
-if C.AUTO_REJOIN then
-	-- (a) Cartel de error de Roblox (necesita CoreGui)
-	if okCoreGui and CoreGui then
-		task.spawn(function()
-			pcall(function()
-				local gui = CoreGui:WaitForChild("RobloxPromptGui", 60)
-				local overlay = gui and gui:WaitForChild("promptOverlay", 60)
-				if not overlay then return end
-
-				local function check(child)
-					if child.Name ~= "ErrorPrompt" then return end
-					task.wait(2)
-					local code, msg = currentErrorInfo()
-					if code == 0 then return end
-					if code >= 768 and code <= 775 then return end -- errores de teleport: ya los maneja el salto
-					startRejoin("cartel", code, msg)
-				end
-
-				table.insert(connections, overlay.ChildAdded:Connect(function(child)
-					task.spawn(check, child)
-				end))
-				local existing = overlay:FindFirstChild("ErrorPrompt")
-				if existing then task.spawn(check, existing) end
-			end)
-		end)
-	end
-
-	-- (b) Respaldo sin CoreGui: GuiService avisa del error aunque no podamos ver el cartel
-	table.insert(connections, GuiService.ErrorMessageChanged:Connect(function()
-		task.delay(2, function()
-			local code, msg = currentErrorInfo()
-			if code == 0 or (code >= 768 and code <= 775) then return end
-			startRejoin("guiservice", code, msg)
-		end)
-	end))
-
-	-- (c) Caída de red / conexión cerrada por el servidor
-	if C.REJOIN_ON_NETWORK_LOSS then
-		local okNC, NetworkClient = pcall(game.GetService, game, "NetworkClient")
-		if okNC and NetworkClient then
-			table.insert(connections, NetworkClient.ChildRemoved:Connect(function()
-				task.delay(5, function()
-					-- Si fue por un teleport mío no es una desconexión
-					if hopping or os.clock() - lastTeleportAt < C.TELEPORT_WAIT then return end
-					local code, msg = currentErrorInfo()
-					startRejoin("red", code, msg)
-				end)
-			end))
-		end
-	end
-end
 
 --==================================================
 -- AYUDAS DE LA CACERÍA
@@ -2160,7 +1974,7 @@ local function hasRareHere()
 end
 
 local function hasPendingNotify()
-	if not radarOn or not C.RELAY_CONFIGURED or not httpRequest then return false end
+	if not C.RELAY_CONFIGURED or not httpRequest then return false end
 	if os.clock() < radarBlockedUntil then return false end
 	if cycleBlocksNotify() then return false end
 	for _, e in ipairs(eggs) do
@@ -2198,19 +2012,13 @@ local hopAt, hopCap
 
 -- Un "tick" de la cacería (cada segundo). Corre dentro de pcall: un error ya no mata el bucle.
 local function huntTick()
-	-- Vigilante: si buscar servidor se quedó pegado, reinicio el salto
-	if hopping and hopStage == "pick" and os.clock() - hopStartedAt > C.HOP_STUCK_SECONDS then
+	-- Vigilante: si el salto se quedó pegado (buscando servidor o ya mandado), lo reinicio
+	if hopping and ((hopStage == "pick" and os.clock() - hopStartedAt > C.HOP_STUCK_SECONDS)
+		or (hopStage == "teleport" and os.clock() - lastTeleportAt > C.TELEPORT_WAIT + 15)) then
 		hopToken += 1
 		hopping = false
 		hopRetryAt = os.clock() + 2
-		warn("[EggHunter] el salto se atascó buscando servidor: lo reinicio")
-	end
-
-	-- (v4.7) reconectando tras un error: el bucle de reconexión es el único que manda teleports
-	if rejoining then
-		botMode, restMode = "hopping", false
-		hopAt, hopCap = nil, nil
-		return
+		warn("[EggHunter] el salto se atascó (" .. hopStage .. "): lo reinicio")
 	end
 
 	if not state.autoHop then
@@ -2242,11 +2050,10 @@ local function huntTick()
 	-- Sin soporte de archivos la calibración no se puede guardar: mejor no quedarse esperando
 	local calibrating = C.CYCLE_MODE == "auto" and state.cycleOffset == nil and canFile
 		and (os.clock() - huntStartedAt) < math.min(C.CALIBRATION_TIMEOUT, C.CALIBRATION_MAX_STAY)
-	local now = os.time()
 
 	-- Vigilante: servidor sin respuesta (no escanea nada bien en mucho rato) = salto
 	local knowsGame = snapshotRemote ~= nil or state.placeId == game.PlaceId or C.PLACE_ID == game.PlaceId
-	if knowsGame and os.clock() - math.max(lastScan.at, huntStartedAt) > C.STUCK_HOP_SECONDS then
+	if knowsGame and autoRefresh and os.clock() - math.max(lastScan.at, huntStartedAt, H.resumedAt or 0) > C.STUCK_HOP_SECONDS then
 		hopAt, hopCap = nil, nil
 		setHop("Servidor sin respuesta • saltando", THEME.Warn)
 		print("[EggHunter] Salto: sin escaneos buenos en " .. C.STUCK_HOP_SECONDS .. "s")
@@ -2272,7 +2079,7 @@ local function huntTick()
 	end
 	local rareConfirmed = rareConfirmCount >= 2 and scannedOnce
 		and (os.clock() - lastScan.at) < 25 and rareHere
-	-- (v5.0) servidor ya lleno de huevos: con 1 escaneo sin raro alcanza; si no, se piden los de siempre
+	-- servidor ya lleno de huevos: con 1 escaneo sin raro alcanza; si no, se piden los de siempre
 	local dryNeeded = (#eggs >= math.ceil(C.EXPECTED_EGGS * C.FILL_RATIO)) and C.DRY_SCANS_FULL or C.DRY_SCANS_NEEDED
 	local dryConfirmed = C.HOP_WHEN_DRY and not rareConfirmed
 		and dryCount >= dryNeeded and scannedOnce
@@ -2284,31 +2091,6 @@ local function huntTick()
 		foundCycle = true
 		windowLen = C.SEARCH_WINDOW
 		stale = phase >= windowLen
-	end
-
-	if rareConfirmed then
-		state.huntLastRare = now
-		if not state.huntActive and not stale then
-			state.huntActive = true
-			saveState()
-			print("[EggHunter] Raro CONFIRMADO → cacería activa")
-		end
-	end
-
-	if state.huntActive then
-		local endReason
-		if stale then
-			endReason = "terminó la ventana de búsqueda"
-		elseif now - (state.huntLastRare or 0) > C.HUNT_IDLE_SECONDS then
-			endReason = "sin ver raros en " .. C.HUNT_IDLE_SECONDS .. "s"
-		end
-		if endReason then
-			state.huntActive = false
-			rareConfirmCount = 0
-			hopAt, hopCap = nil, nil
-			saveState()
-			print("[EggHunter] Cacería terminada: " .. endReason)
-		end
 	end
 
 	if not ready then
@@ -2350,13 +2132,14 @@ local function huntTick()
 				local base = fastRetry and 1 or (rareConfirmed and C.HOP_DELAY_SECONDS or C.DRY_HOP_DELAY)
 				local jitter = math.random() * ((rareConfirmed and C.HOP_JITTER or C.DRY_HOP_JITTER) or 0)
 				hopAt = os.clock() + base + jitter
-				-- (v5.0) piso anti-"Flooded": no menos de MIN_HOP_INTERVAL s desde el salto anterior (aunque fuera en otro servidor)
+				-- piso anti-"Flooded": no menos de MIN_HOP_INTERVAL s desde el salto anterior (aunque fuera en otro servidor)
 				local sinceHop = os.time() - (state.lastHopAt or 0)
 				if sinceHop >= 0 and sinceHop < C.MIN_HOP_INTERVAL then
 					hopAt = math.max(hopAt, os.clock() + (C.MIN_HOP_INTERVAL - sinceHop))
 				end
 				hopCap = hopAt + C.NOTIFY_HOP_GRACE
 			end
+			hopCap = hopCap or (hopAt + C.NOTIFY_HOP_GRACE)
 			if rareConfirmed and (sending or isLoading or hasPendingNotify()) then
 				hopAt = math.min(math.max(hopAt, os.clock() + 2), hopCap)
 			end
@@ -2418,11 +2201,18 @@ UI.onHopNow = function()
 end
 UI.onAuto = function()
 	autoRefresh = not autoRefresh
+	if autoRefresh then H.resumedAt = os.clock() end
 	UI.setAuto(autoRefresh)
 end
 UI.onAutoHop = function()
 	state.autoHop = not state.autoHop
 	saveState()
+	if state.autoHop then
+		huntStartedAt = os.clock() -- si llevaba rato aquí, no salta de golpe
+	elseif hopping and hopStage == "pick" then
+		hopToken += 1 -- cancela la búsqueda en curso
+		hopping = false
+	end
 	applyHopState()
 	if state.autoHop then
 		setHop(C.HOP_WHEN_DRY and "Salto automático activado: busca servidores con raros"
@@ -2487,18 +2277,24 @@ if heartbeatOn then
 
 			if okRun and ok then
 				fails = 0
+				H.setLink(true, "Worker conectado")
 				if nextSec then delay = math.clamp(nextSec, 30, 180) end
 			elseif okRun and (code == 404 or code == 405) then
 				print("[EggHunter] Worker sin /api/bot/heartbeat → latido desactivado")
+				H.setLink(false, "El Worker no tiene /api/bot/heartbeat")
 				break
 			elseif okRun and code == 403 then
 				if not warnedHeartbeat403 then
 					warnedHeartbeat403 = true
 					warn("[EggHunter] Latido rechazado (403): revisa que la clave esté en ALLOWED_KEYS del Worker")
 				end
+				H.setLink(false, "Clave rechazada por el Worker (403)")
 				delay = 300
+			elseif okRun and code == 429 then
+				delay = 20 -- "Slow down": solo era el ritmo, el Worker sí está ahí
 			else
 				fails += 1
+				H.setLink(false, "Sin respuesta del Worker")
 				delay = math.min(15 * fails, 120)
 			end
 
@@ -2514,13 +2310,16 @@ UI.Gui.Destroying:Connect(function()
 		__log("La ventana se cerró o fue destruida: el script se detiene")
 	end
 	for _, c in ipairs(connections) do c:Disconnect() end
+	-- Cancela el salto que estuviera en curso
+	hopToken += 1
+	hopping = false
 	-- Solo devuelvo el render 3D si no hay otra instancia nueva tomando el control
 	if _G.EggHunterInstance == INSTANCE_ID then restoreRender() end
 end)
 
 UI.setAuto(autoRefresh)
 applyHopState()
-applyLowPower()
+if UI.alive() then applyLowPower() end
 
 if state.autoHop then
 	setHop(C.HOP_WHEN_DRY and "Salto automático activado: busca servidores con raros"
@@ -2538,11 +2337,15 @@ __log(string.format("v%s LISTO • autoHop=%s • bajo consumo=%s • lista vía
 
 end
 
--- Si el arranque falla (red, GitHub, diseño...) se reintenta; antes el bot se quedaba muerto en ese servidor
+-- Si el arranque falla (red, GitHub, diseño...) se reintenta
 local function __run(try)
 	local ok, res = xpcall(__main, function(e) return debug.traceback(tostring(e), 2) end)
 	if ok and res ~= "retry" then return end
-	if not ok then __log("ERROR FATAL: el script se cayó:\n" .. tostring(res)) end
+	if not ok then
+		__log("ERROR FATAL: el script se cayó:\n" .. tostring(res))
+		if bootCleanup then pcall(bootCleanup) end
+	end
+	bootCleanup = nil
 	_G.EggHunterBootAt = nil
 	if try >= 40 then
 		__log("Sin éxito tras " .. try .. " intentos de arranque: me rindo")
