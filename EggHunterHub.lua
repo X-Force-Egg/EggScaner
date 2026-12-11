@@ -235,9 +235,9 @@ C.PICK_BATCH = 25        -- cuántos candidatos se arman al elegir servidor
 C.HOLD_IF_ALONE = true
 
 -- Ciclo
-C.CYCLE_MODE = "auto"
+C.CYCLE_MODE = "reloj"   -- horario fijo del juego: renueva cada 5 min en punto (ej. 7:20, 7:25...). Sin calibrar. ("auto" = calibrar solo)
 C.CYCLE_SECONDS = 300
-C.CYCLE_OFFSET = 0
+C.CYCLE_OFFSET = 0          -- segundo (dentro de los 300 s) en que salen los huevos nuevos. 0 = justo en :00 / :05 / :10... Si salen unos segundos tarde, súbelo (ej. 3)
 C.SEARCH_WINDOW = 235
 C.QUICK_WINDOW = 60
 C.CALIBRATION_TIMEOUT = 1500
@@ -1057,8 +1057,8 @@ end
 
 local lastEggKeys
 local function trackChanges(list)
-	-- Ya calibrado: no hace falta comparar listas en cada escaneo
-	if state.cycleOffset ~= nil then
+	-- Ya calibrado (o con horario fijo): no hace falta comparar listas en cada escaneo
+	if state.cycleOffset ~= nil or C.CYCLE_MODE ~= "auto" then
 		lastEggKeys = nil
 		return
 	end
