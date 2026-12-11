@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v6.0 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v6.1 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -47,7 +47,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v6.0 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v6.1 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -204,7 +204,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "6.0"
+C.VERSION = "6.1"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
@@ -216,6 +216,13 @@ C.HEARTBEAT_SECONDS = 60       -- el Worker puede cambiarlo; esto es solo el val
 C.LOCAL_BRIDGE = true
 C.BEAT_FILE = "EggHunterHub_beat.json" -- debe ser el mismo nombre que LocalBridge.BEAT_FILE en la app
 C.LOCAL_BEAT_SECONDS = 20
+-- Fase B (v6.1): la app escribe EggHunterHub_app.json. Mientras diga relay = true, traiga MI botId
+-- y sea reciente, la app le reporta mi estado al Worker y yo NO gasto latidos.
+-- Si el aviso falta, es de otro bot o se pone viejo (app detenida, sin internet), vuelvo a latir solo.
+C.APP_FILE = "EggHunterHub_app.json"   -- debe ser el mismo nombre que LocalBridge.APP_FILE en la app
+C.APP_FRESH_SECONDS = 150              -- la app lo reescribe cada ~45 s; más viejo que esto = no cuenta
+C.APP_CHECK_SECONDS = 20               -- mientras la app reporta por mí, reviso el aviso cada tanto
+C.TRUST_APP = true                     -- false = ignorar a la app y latir siempre al Worker (como v6.0)
 
 -- Descanso ligero: cuando ya no hay nada que buscar hasta la próxima renovación
 C.REST_SCAN_SECONDS = 12       -- escaneo más lento mientras descansa
@@ -2241,6 +2248,28 @@ task.spawn(function()
 end)
 
 --==================================================
+-- AVISO DE LA APP (fase B): ¿la app Auto Reconectar está reportando por mí ante el Worker?
+--==================================================
+H.appSeen = false   -- ¿pude leer el aviso alguna vez? (si no, Delta no ve archivos de otra app)
+H.relay = false     -- ¿la app reporta por mí ahora mismo?
+
+function H.appRelaying()
+	if not C.TRUST_APP or not C.LOCAL_BRIDGE or not canFile then return false end
+	local okA, data = pcall(function()
+		if not isfile(C.APP_FILE) then return nil end
+		return HttpService:JSONDecode(readfile(C.APP_FILE))
+	end)
+	if not okA or type(data) ~= "table" then return false end
+	H.appSeen = true
+	local t = tonumber(data.t) or 0
+	local age = os.time() - t
+	-- Viejo, o con hora rara (más de 2 min en el futuro): no se le cree
+	if age > C.APP_FRESH_SECONDS or age < -120 then return false end
+	if tostring(data.botId or "") ~= BOT_ID then return false end
+	return data.relay == true
+end
+
+--==================================================
 -- LATIDO AL WORKER (panel de bots y alertas del administrador)
 --==================================================
 local heartbeatOn = C.HEARTBEAT and C.RELAY_CONFIGURED and httpRequest ~= nil
@@ -2279,6 +2308,20 @@ if heartbeatOn then
 		task.wait(4) -- que el primer latido ya lleve el estado real de este servidor
 		local fails = 0
 		while UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
+			-- Fase B: si la app ya le reporta mi estado al Worker, no gasto un latido
+			local okRel, rel = pcall(H.appRelaying)
+			local wasRelay = H.relay
+			H.relay = okRel and rel == true
+			if H.relay ~= wasRelay then
+				__log(H.relay and "La app Auto Reconectar reporta por mí: dejo de latirle al Worker"
+					or "La app ya no reporta por mí: vuelvo a latirle al Worker")
+			end
+			if H.relay then
+				H.setLink(true, "La app avisa al Worker por mí")
+				task.wait(C.APP_CHECK_SECONDS)
+				continue
+			end
+
 			local okRun, ok, code, nextSec = pcall(sendHeartbeat)
 			local delay = C.HEARTBEAT_SECONDS
 
@@ -2307,7 +2350,15 @@ if heartbeatOn then
 
 			-- Descansando no hace falta avisar tan seguido
 			if botMode == "resting" and delay < C.HEARTBEAT_REST_SECONDS then delay = C.HEARTBEAT_REST_SECONDS end
-			task.wait(delay)
+			-- Espera en pasos: si mientras tanto la app empieza a reportar por mí, corto la espera
+			local waited = 0
+			while waited < delay and UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
+				local step = math.min(C.APP_CHECK_SECONDS, delay - waited)
+				task.wait(step)
+				waited += step
+				local okP, relP = pcall(H.appRelaying)
+				if okP and relP then break end
+			end
 		end
 	end)
 end
@@ -2322,6 +2373,7 @@ if C.LOCAL_BRIDGE and canFile then
 		local seq = 0
 		while UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
 			seq += 1
+			if not H.appSeen then pcall(H.appRelaying) end -- solo para saber si veo el aviso de la app
 			pcall(function()
 				writefile(C.BEAT_FILE, HttpService:JSONEncode({
 					t = os.time(),
@@ -2334,9 +2386,12 @@ if C.LOCAL_BRIDGE and canFile then
 					players = #Players:GetPlayers(),
 					maxPlayers = Players.MaxPlayers,
 					mode = botMode,
+					label = lastHopText or "",
 					autoHop = state.autoHop == true,
 					eggs = #eggs,
 					version = C.VERSION,
+					appSeen = H.appSeen,  -- ¿el bot puede leer el aviso de la app?
+					relay = H.relay,      -- ¿el bot dejó de latirle al Worker porque la app lo hace?
 				}))
 			end)
 			task.wait(C.LOCAL_BEAT_SECONDS)
@@ -2397,4 +2452,3 @@ local function __run(try)
 		__run(try + 1)
 	end)
 end
-__run(1)
