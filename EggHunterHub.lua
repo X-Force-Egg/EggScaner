@@ -2452,3 +2452,6 @@ local function __run(try)
 		__run(try + 1)
 	end)
 end
+
+-- Arranque (esta línea es la que enciende todo: sin ella el script carga pero no hace nada)
+__run(1)
