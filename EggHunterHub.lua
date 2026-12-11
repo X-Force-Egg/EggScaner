@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v5.8 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v5.9 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -47,7 +47,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v5.8 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v5.9 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -204,11 +204,17 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "5.8"
+C.VERSION = "5.9"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
 C.HEARTBEAT_SECONDS = 60       -- el Worker puede cambiarlo; esto es solo el valor inicial
+
+-- Latido LOCAL (v5.9): avisa a la app "Auto Reconectar" de ESTE teléfono por 127.0.0.1.
+-- No usa internet ni gasta peticiones del Worker. Si la app no está, se espacia solo y no molesta.
+C.LOCAL_BRIDGE = true
+C.LOCAL_PORT = 47615           -- debe ser el mismo que LocalBridge.PORT en la app
+C.LOCAL_BEAT_SECONDS = 20
 
 -- Descanso ligero: cuando ya no hay nada que buscar hasta la próxima renovación
 C.REST_SCAN_SECONDS = 12       -- escaneo más lento mientras descansa
@@ -2300,6 +2306,53 @@ if heartbeatOn then
 
 			-- Descansando no hace falta avisar tan seguido
 			if botMode == "resting" and delay < C.HEARTBEAT_REST_SECONDS then delay = C.HEARTBEAT_REST_SECONDS end
+			task.wait(delay)
+		end
+	end)
+end
+
+--==================================================
+-- LATIDO LOCAL (app Auto Reconectar del mismo teléfono, por 127.0.0.1)
+--==================================================
+-- Todo va dentro de la función del hilo: no agrega variables locales al bloque principal (límite de 200).
+if C.LOCAL_BRIDGE and httpRequest ~= nil then
+	task.spawn(function()
+		task.wait(3) -- que ya lleve el estado real de este servidor
+		local fails = 0
+		while UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
+			local okBody, body = pcall(function()
+				return HttpService:JSONEncode({
+					key = C.RELAY_KEY,
+					botId = BOT_ID,
+					name = LocalPlayer.Name,
+					jobId = game.JobId,
+					placeId = tostring(game.PlaceId),
+					players = #Players:GetPlayers(),
+					maxPlayers = Players.MaxPlayers,
+					mode = botMode,
+					autoHop = state.autoHop == true,
+					eggs = #eggs,
+					version = C.VERSION,
+				})
+			end)
+			local code = 0
+			if okBody then
+				local res = safeRequest({
+					Url = "http://127.0.0.1:" .. tostring(C.LOCAL_PORT) .. "/bot",
+					Method = "POST",
+					Headers = { ["Content-Type"] = "application/json" },
+					Body = body,
+				}, 4)
+				code = res and res.StatusCode or 0
+			end
+			local delay
+			if code == 200 then
+				fails = 0
+				delay = C.LOCAL_BEAT_SECONDS
+			else
+				fails += 1
+				delay = math.min(C.LOCAL_BEAT_SECONDS * (1 + fails), 120)
+			end
 			task.wait(delay)
 		end
 	end)
