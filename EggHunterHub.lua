@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v6.1 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v6.2 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,9 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  PRECIOS EN CALIENTE (v6.2): sube precios.lua a GitHub y en máximo ~5 min (C.PRICE_CHECK_SECONDS) todos los bots
+  lo aplican sin reiniciar ni esperar a saltar de servidor.
 ]]
 
 -- LANZADOR: el autoexec nunca se queda viejo. Si ya hay una copia local en workspace
@@ -47,7 +50,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v6.1 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v6.2 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -141,7 +144,7 @@ C.HTTP_TIMEOUT = 12            -- tiempo límite de cualquier petición HTTP
 C.HOP_STUCK_SECONDS = 45       -- si buscar servidor tarda más que esto, se reinicia el salto
 C.STUCK_HOP_SECONDS = 75       -- sin ningún escaneo bueno en este tiempo = salta de servidor
 C.SAVE_DEBOUNCE = 0.7          -- agrupa escrituras del archivo de estado
-C.PRICE_REFRESH_SECONDS = 6 * 3600
+C.PRICE_CHECK_SECONDS = 300    -- cada cuánto revisa GitHub si hay un precios.lua nuevo (se aplica al instante, sin saltar)
 C.KEY_FILE = "EggHunterHub_key.txt"
 C.UPDATE_CHECK_SECONDS = 1200  -- cada cuánto revisa GitHub si hay versión nueva (0 = en cada salto)
 
@@ -204,7 +207,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "6.1"
+C.VERSION = "6.2"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
@@ -718,12 +721,29 @@ if not PRICE_LIST then
 end
 
 local PRICE_TABLE, RARITY_TABLE = {}, {}
-for _, entry in ipairs(PRICE_LIST) do
-	if type(entry) == "table" and entry[2] ~= nil then
-		PRICE_TABLE[entry[2]] = entry[1]
-		RARITY_TABLE[entry[2]] = entry[3]
+
+-- Llena las tablas de precios/rarezas EN SITIO (el resto del script las usa tal cual, así que no hay que
+-- reiniciar nada). Si la lista no trae ni una entrada válida no toca nada y devuelve 0.
+-- Va dentro de H (no como local) para no acercarse al límite de 200 variables del bloque principal.
+function H.buildPriceTables(list)
+	if type(list) ~= "table" then return 0 end
+	local prices, rarities, n = {}, {}, 0
+	for _, entry in ipairs(list) do
+		if type(entry) == "table" and entry[2] ~= nil then
+			prices[entry[2]] = entry[1]
+			rarities[entry[2]] = entry[3]
+			n += 1
+		end
 	end
+	if n == 0 then return 0 end
+	table.clear(PRICE_TABLE)
+	table.clear(RARITY_TABLE)
+	for k, v in pairs(prices) do PRICE_TABLE[k] = v end
+	for k, v in pairs(rarities) do RARITY_TABLE[k] = v end
+	return n
 end
+
+H.buildPriceTables(PRICE_LIST)
 
 --==================================================
 -- LÓGICA DE HUEVOS
@@ -1533,6 +1553,7 @@ local function loadState()
 					if type(d.lastHopAt) == "number" then state.lastHopAt = d.lastHopAt end
 					if type(d.placeId) == "number" then state.placeId = d.placeId end
 					if type(d.pricesAt) == "number" then state.pricesAt = d.pricesAt end
+					if type(d.pricesCheckAt) == "number" then state.pricesCheckAt = d.pricesCheckAt end
 					if type(d.rareCycleStart) == "number" then state.rareCycleStart = d.rareCycleStart end
 				end
 			end
@@ -1553,15 +1574,51 @@ local function loadState()
 end
 loadState()
 
--- Refresca precios.lua en segundo plano (se usa en el próximo arranque, o sea, en el próximo salto)
-task.spawn(function()
-	if not canFile or os.time() - (state.pricesAt or 0) < C.PRICE_REFRESH_SECONDS then return end
-	task.wait(8)
+-- Revisa precios.lua en GitHub y, si cambió, lo aplica AL INSTANTE (sin esperar al próximo salto).
+-- Devuelve true solo si había precios nuevos y se aplicaron. Es directo a GitHub: no gasta peticiones del Worker.
+function H.refreshPrices()
 	local src = fetchText(C.BASE_URL .. "precios.lua", 2)
-	if src and type(loadstring) == "function" and loadstring(src) then
-		pcall(writefile, "precios.lua", src)
-		state.pricesAt = os.time()
+	if not src then return false end -- sin red: no se marca la revisión, así se reintenta pronto
+	local fn = loadstring(src)
+	if not fn then return false end -- archivo roto en GitHub: se ignora, se sigue con lo que ya hay
+	local okF, newList = pcall(fn)
+	if not (okF and type(newList) == "table") then return false end
+
+	state.pricesCheckAt = os.time()
+	local okR, current = pcall(function() return isfile("precios.lua") and readfile("precios.lua") or "" end)
+	if okR and src == current then -- sin cambios
 		saveState()
+		return false
+	end
+
+	if H.buildPriceTables(newList) == 0 then -- lista vacía: no pisa los precios buenos
+		saveState()
+		return false
+	end
+	pcall(writefile, "precios.lua", src)
+	state.pricesAt = os.time()
+	saveState()
+	__log("Lista de precios nueva cargada en caliente")
+	pcall(loadEggs) -- repinta ya con los precios nuevos (silencioso, sin el aviso de "Actualizando...")
+	return true
+end
+
+-- El script se reinicia en cada salto, así que la última revisión se guarda en el archivo de estado:
+-- sin eso cada servidor nuevo volvería a pedirle a GitHub. Resultado: ~1 revisión cada C.PRICE_CHECK_SECONDS en total.
+task.spawn(function()
+	if not canFile or type(loadstring) ~= "function" then return end
+	task.wait(8) -- deja que el juego y el primer escaneo carguen bien
+	while UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
+		local now = os.time()
+		local last = state.pricesCheckAt or 0
+		local sleep = C.PRICE_CHECK_SECONDS
+		if last <= now and now - last < C.PRICE_CHECK_SECONDS then
+			sleep = C.PRICE_CHECK_SECONDS - (now - last) -- se revisó hace poco (en otro servidor): espero lo que falta
+		else
+			local okP, errP = pcall(H.refreshPrices)
+			if not okP then warn("[EggHunter] error al revisar precios.lua:", errP) end
+		end
+		task.wait(math.max(sleep, 5))
 	end
 end)
 
