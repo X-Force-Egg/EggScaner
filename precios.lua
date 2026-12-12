@@ -1,4 +1,26 @@
 return {
+	-- HUEVOS DE NAVIDAD / INVIERNO FALTANTES
+	{ 50e9,     "Gingerbread Dragon",                  "Divine" },
+	{ 550e6,    "Krampus Elf",                         "Secret" },
+	{ 300e6,    "General Nutcracker",                  "Eternal" },
+	{ 175e6,    "Canefang",                            "Secret" },
+	{ 55e6,     "Nutcracker Conductor",                "Secret" },
+	{ 30e6,     "Chef Crumble",                        "Cosmic" },
+	{ 20e6,     "Dreadcracker",                        "Cosmic" },
+	{ 14e6,     "Chimney Spirit",                      "Cosmic" },
+	{ 9e6,      "Hollyhare",                           "Cosmic" },
+	{ 7.5e6,    "Elfin Menace",                        "Cosmic" },
+	{ 3e6,      "Mr. Snowball",                        "Cosmic" },
+	{ 2.25e6,   "Frostwick Lantern",                   "Cosmic" },
+	{ 500000,   "Sir Peppermint",                      "Mythic" },
+	{ 250000,   "Jinglebug",                           "Legendary" },
+	{ 125000,   "Gift Trap",                           "Mythic" },
+	{ 80000,    "Gingerbread Bella",                   "Legendary" },
+	{ 30000,    "Captain Wags",                        "Legendary" },
+	{ 25000,    "Gingerman",                           "Legendary" },
+	{ 1400,     "Flurry Gnome",                        "Epic" },
+
+	
 	{ 40e9,     "Prismatic Behemoth",                  "Divine" },
 	{ 35e9,     "Borealis Hydra",                      "Divine" },
 	{ 30e9,     "Prismtusk",                           "Divine" },
