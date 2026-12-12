@@ -257,7 +257,7 @@ C.RARE_MIN_VALUE = C.MIN_NOTIFY_VALUE -- "raro aquí" = lo mismo que se avisa
 C.NO_NOTIFY_AREAS = { "forest", "lake", "desert", "jungle", "snow", "volcano", "abyss", "prehistoric", "storm" }
 -- Excepciones: zonas que SIEMPRE avisan aunque su nombre contenga una palabra de la lista de arriba
 -- (ej. "Enchanted Forest" contiene "forest", pero SÍ debe avisar).
-C.ALWAYS_NOTIFY_AREAS = { "enchanted" }
+C.ALWAYS_NOTIFY_AREAS = { "enchanted", "christmas", "candycane", "nutcracker" }
 
 -- La clave puede vivir en un archivo local (así no queda escrita en el código de GitHub)
 if canFile then
