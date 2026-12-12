@@ -207,9 +207,13 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "6.2"
+C.VERSION = "6.3"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
+-- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
+-- revisa el mismo servidor. Uso una elección ahora y guardo la otra para el siguiente salto (1 consulta cada 2 saltos).
+C.WORKER_PICK = 2              -- 0 = elegir siempre aquí, como antes
+C.PICK_MAX_AGE = 60            -- una elección guardada más vieja que esto ya no se usa (el servidor pudo llenarse)
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
 C.HEARTBEAT_SECONDS = 60       -- el Worker puede cambiarlo; esto es solo el valor inicial
 
@@ -1549,6 +1553,7 @@ local function loadState()
 					if type(d.serverList) == "table" and type(d.serverListAt) == "number" then
 						state.serverList, state.serverListAt = d.serverList, d.serverListAt
 					end
+					if type(d.picks) == "table" then state.picks = d.picks end
 					if type(d.blockedUntil) == "number" then state.blockedUntil = d.blockedUntil end
 					if type(d.lastHopAt) == "number" then state.lastHopAt = d.lastHopAt end
 					if type(d.placeId) == "number" then state.placeId = d.placeId end
@@ -1667,6 +1672,24 @@ end
 local workerListOn = true
 local warnedWorkerList = false
 local function fetchServersFromWorker()
+	-- (v6.3) Para que el Worker elija como yo: mis visitados más recientes y los que me dieron error
+	local visited, bad = {}, {}
+	if C.WORKER_PICK > 0 then
+		local now = os.time()
+		for id, t in pairs(state.visited) do
+			if type(t) == "number" then visited[#visited + 1] = { id = id, t = t } end
+		end
+		table.sort(visited, function(a, b) return a.t > b.t end)
+		for i = 1, #visited do visited[i] = visited[i].id end
+		for i = #visited, 101, -1 do visited[i] = nil end
+		for id, t in pairs(state.bad or {}) do
+			if #bad < 40 and type(t) == "number" and now - t < C.BAD_SERVER_TTL then bad[#bad + 1] = id end
+		end
+		for id, t in pairs(badServers) do
+			if #bad < 60 and os.clock() - t < C.BAD_SERVER_TTL then bad[#bad + 1] = id end
+		end
+	end
+
 	local res = safeRequest({
 		Url = C.RELAY_URL .. "/api/servers",
 		Method = "POST",
@@ -1677,6 +1700,17 @@ local function fetchServersFromWorker()
 			placeId = tostring(game.PlaceId),
 			sort = sortFlip and "Desc" or "Asc",
 			maxPlaying = C.MAX_PLAYERS_HARD,
+			pick = C.WORKER_PICK,
+			jobId = game.JobId,
+			visited = visited,
+			bad = bad,
+			prefs = {
+				minPlayers = C.MIN_PLAYERS,
+				preferMin = C.PREFER_MIN_PLAYERS,
+				maxPref = C.MAX_PLAYERS_PREF,
+				maxHard = C.MAX_PLAYERS_HARD,
+				minFree = C.MIN_FREE_SLOTS,
+			},
 		}),
 	}, 15)
 	if not res then return nil, "sin respuesta del Worker" end
@@ -1706,6 +1740,17 @@ local function fetchServersFromWorker()
 			local item = { id = s[1], playing = tonumber(s[2]) or 0, maxPlayers = tonumber(s[3]) or 0 }
 			if usable(item) then list[#list + 1] = item end
 		end
+	end
+	-- (v6.3) Elecciones reservadas para mí (un Worker viejo no las manda: entonces elijo yo, como antes)
+	if type(data.picks) == "table" and #list > 0 then
+		local picks = {}
+		for _, s in ipairs(data.picks) do
+			if type(s) == "table" and type(s[1]) == "string" then
+				local item = { id = s[1], playing = tonumber(s[2]) or 0, maxPlayers = tonumber(s[3]) or 0, at = os.time() }
+				if usable(item) then picks[#picks + 1] = item end
+			end
+		end
+		state.picks = #picks > 0 and picks or nil
 	end
 	if not warnedWorkerList then
 		warnedWorkerList = true
@@ -1792,9 +1837,37 @@ local function refreshList()
 	end
 end
 
+-- (v6.3) Saca la siguiente elección reservada por el Worker que todavía sirva (o nil).
+-- peek = true: solo mira si hay una, sin sacarla.
+function H.takePick(peek)
+	local list = state.picks
+	if type(list) ~= "table" then return nil end
+	local now = os.time()
+	while #list > 0 do
+		local p = list[1]
+		local okP = type(p) == "table" and type(p.id) == "string" and p.id ~= game.JobId
+			and now - (tonumber(p.at) or 0) <= C.PICK_MAX_AGE and not isBad(p.id)
+		if okP and peek then return p end
+		table.remove(list, 1)
+		if okP then
+			for i, s in ipairs(serverCache) do
+				if s.id == p.id then table.remove(serverCache, i) break end
+			end
+			if #list == 0 then state.picks = nil end
+			saveState()
+			return { id = p.id, playing = tonumber(p.playing) or 0, maxPlayers = tonumber(p.maxPlayers) or 0 }
+		end
+	end
+	state.picks = nil
+	saveState()
+	return nil
+end
+
 local function prefetchList()
 	if fetching then return end
 	if #serverCache > 0 and os.clock() - cacheAt < C.LIST_MAX_AGE then return end
+	-- Ya tengo una elección reservada para el próximo salto: no gasto otra consulta
+	if H.takePick(true) then return end
 	task.spawn(refreshList)
 end
 
@@ -1808,7 +1881,14 @@ local TIERS = {
 local function pickServer()
 	local waited = 0
 	while fetching and waited < 15 do waited += task.wait(0.2) end
+
+	-- (v6.3) Primero una elección reservada por el Worker (nadie más va a ese servidor este ciclo)
+	local reserved = H.takePick()
+	if reserved then return reserved end
+
 	refreshList()
+	reserved = H.takePick()
+	if reserved then return reserved end
 
 	if #serverCache == 0 then
 		if os.clock() < fetchBlockedUntil then
