@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v6.7 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v6.8 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -50,7 +50,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v6.4 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v6.8 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -207,7 +207,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "6.4"
+C.VERSION = "6.8"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -215,7 +215,7 @@ C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblo
 C.WORKER_PICK = 2              -- 0 = elegir siempre aquí, como antes
 C.PICK_MAX_AGE = 60            -- una elección guardada más vieja que esto ya no se usa (el servidor pudo llenarse)
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
-C.HEARTBEAT_SECONDS = 60       -- el Worker puede cambiarlo; esto es solo el valor inicial
+C.HEARTBEAT_SECONDS = 150      -- el Worker puede cambiarlo; esto es solo el valor inicial (v6.8: 60 -> 150, el Worker da por caído a los 10 min)
 
 -- Latido LOCAL (v6.0): deja un archivo en la carpeta de Delta que la app "Auto Reconectar" lee.
 -- Roblox no puede hablar con la app por 127.0.0.1 (ConnectFail), así que se usa un archivo:
@@ -236,7 +236,7 @@ C.REST_SCAN_SECONDS = 12       -- escaneo más lento mientras descansa
 C.REST_WAKE_BEFORE = 20        -- vuelve al ritmo normal estos segundos antes de la renovación
 C.REST_UI_STEP = 5             -- el contador del descanso se actualiza cada tantos segundos
 C.REST_PREFETCH_BEFORE = 15    -- pide la lista de servidores estos segundos antes de despertar
-C.HEARTBEAT_REST_SECONDS = 90  -- latido más espaciado mientras descansa
+C.HEARTBEAT_REST_SECONDS = 180 -- latido más espaciado mientras descansa (v6.8: 90 -> 180)
 
 C.PICK_BATCH = 25        -- cuántos candidatos se arman al elegir servidor
 C.HOLD_IF_ALONE = true
@@ -271,6 +271,11 @@ C.ALWAYS_NOTIFY_AREAS = {
 	"enchanted", "christmas", "xmas", "navidad", "santa", "holiday", "winterfest",
 	"gingerbread", "candy", "candycane", "nutcracker", "krampus", "elf", "northpole", "reindeer",
 }
+-- (v6.8) SECRETOS: solo avisan los de estas zonas (por trozo de texto, SIN espacios) y los de
+-- Navidad (las palabras navideñas de C.ALWAYS_NOTIFY_AREAS). Cualquier otra zona (Titan, Templo,
+-- Cosmic, Cherry Blossom, zonas nuevas...) NO avisa secretos. Eternal y Divine siguen con las
+-- reglas de arriba. Para agregar una zona, pon aquí una palabra de su nombre.
+C.SECRET_AREAS = { "enchanted", "alien", "tundra" }
 
 -- La clave puede vivir en un archivo local (así no queda escrita en el código de GitHub)
 if canFile then
@@ -880,6 +885,30 @@ end
 local areaOk = {}
 local function areaAllowed(e)
 	local area = tostring(e.area or "")
+	-- (v6.8) Secretos: solo Bosque Encantado, Alien, Tundra y Navidad
+	if e.rarity and e.rarity.name == "Secret" then
+		H.secretAreaOk = H.secretAreaOk or {}   -- en H: no suma variables locales (límite de 200)
+		local sc = H.secretAreaOk[area]
+		if sc ~= nil then return sc end
+		local flatS = area:lower():gsub("[^%a%d]+", "")
+		local okS = false
+		for _, key in ipairs(C.SECRET_AREAS) do
+			if flatS:find(key, 1, true) then okS = true break end
+		end
+		if not okS then
+			for _, key in ipairs(C.ALWAYS_NOTIFY_AREAS) do
+				if flatS:find(key, 1, true) then okS = true break end
+			end
+		end
+		H.secretAreaOk[area] = okS
+		H.secretAreaSeen = H.secretAreaSeen or {}
+		if not H.secretAreaSeen[area] then
+			H.secretAreaSeen[area] = true
+			__log(string.format("Zona vista (secretos): \"%s\" -> %s", area,
+				okS and "SÍ avisa" or "NO avisa (no está en C.SECRET_AREAS ni es de Navidad)"))
+		end
+		return okS
+	end
 	local cached = areaOk[area]
 	if cached ~= nil then return cached end
 
