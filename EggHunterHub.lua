@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v6.3 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v6.4 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -50,7 +50,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v6.2 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v6.4 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -207,7 +207,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "6.3"
+C.VERSION = "6.4"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -258,13 +258,19 @@ C.NOTIFY_RARITIES = { Secret = true, Eternal = true, Divine = true }
 C.MIN_NOTIFY_VALUE = 500e6
 C.RARE_MIN_VALUE = C.MIN_NOTIFY_VALUE -- "raro aquí" = lo mismo que se avisa
 
--- Zonas VIEJAS que NO avisan. Todo lo demás avisa:
--- Cosmic, Cherry Blossom, Tundra, Alien y cualquier zona nueva que agreguen. Se reconocen por un trozo del
--- nombre, sin importar mayúsculas, espacios o guiones.
+-- Zonas VIEJAS que NO avisan. Todo lo demás avisa: Cosmic, Cherry Blossom, Tundra, Alien
+-- y cualquier zona nueva que agreguen.
+-- (v6.4) Se compara PALABRA COMPLETA, no trozo de texto. Antes "snow" callaba también a
+-- "Snowy Village": una zona nueva se quedaba muda sin que nadie se enterara. Ahora "Snow" se
+-- bloquea y "Snowy Village" no. Puedes poner el nombre completo de una zona ("snowy peaks").
 C.NO_NOTIFY_AREAS = { "forest", "lake", "desert", "jungle", "snow", "volcano", "abyss", "prehistoric", "storm" }
--- Excepciones: zonas que SIEMPRE avisan aunque su nombre contenga una palabra de la lista de arriba
--- (ej. "Enchanted Forest" contiene "forest", pero SÍ debe avisar).
-C.ALWAYS_NOTIFY_AREAS = { "enchanted", "christmas", "candycane", "nutcracker" }
+-- Excepciones: zonas que SIEMPRE avisan aunque su nombre lleve una palabra de la lista de arriba
+-- (ej. "Enchanted Forest" lleva "forest", pero SÍ debe avisar). Aquí sí es por trozo de texto,
+-- y SIN espacios: escribe "northpole", no "north pole".
+C.ALWAYS_NOTIFY_AREAS = {
+	"enchanted", "christmas", "xmas", "navidad", "santa", "holiday", "winterfest",
+	"gingerbread", "candy", "candycane", "nutcracker", "krampus", "elf", "northpole", "reindeer",
+}
 
 -- La clave puede vivir en un archivo local (así no queda escrita en el código de GitHub)
 if canFile then
@@ -866,23 +872,44 @@ local function isNotifiable(e)
 end
 
 -- ¿Esta zona entra en los avisos? Solo se bloquean las zonas viejas de C.NO_NOTIFY_AREAS.
+-- (v6.4) El nombre se parte en palabras ("SnowyVillage_02" -> " snowy village 02 ") y la lista de
+-- bloqueo se compara palabra por palabra. La lista de excepciones sigue siendo por trozo de texto,
+-- sobre el nombre pegado ("snowyvillage02"), igual que antes.
+-- Cada zona nueva queda anotada en el registro con lo que se decidió: así se ve el nombre EXACTO
+-- que usa el juego y ya no hay que adivinar por qué una zona no avisó.
 local areaOk = {}
 local function areaAllowed(e)
 	local area = tostring(e.area or "")
 	local cached = areaOk[area]
 	if cached ~= nil then return cached end
-	local norm = area:lower():gsub("[^%a]", "")
+
+	local spaced = area:gsub("(%l)(%u)", "%1 %2"):gsub("(%u)(%u%l)", "%1 %2")
+	spaced = spaced:lower():gsub("[^%a%d]+", " ")
+	local norm = " " .. spaced .. " "          -- " snowy village 02 "
+	local flat = norm:gsub("%s+", "")          -- "snowyvillage02"
+
 	local allowed = true
 	local forced = false
 	for _, key in ipairs(C.ALWAYS_NOTIFY_AREAS) do
-		if norm:find(key, 1, true) then forced = true break end
+		if flat:find(key, 1, true) then forced = true break end
 	end
 	if not forced then
 		for _, key in ipairs(C.NO_NOTIFY_AREAS) do
-			if norm:find(key, 1, true) then allowed = false break end
+			-- palabra completa o su plural: "snow" y "snows" sí; "snowy" NO
+			if norm:find(" " .. key .. " ", 1, true) or norm:find(" " .. key .. "s ", 1, true) then
+				allowed = false
+				break
+			end
 		end
 	end
+
 	areaOk[area] = allowed
+	H.areaSeen = H.areaSeen or {}
+	if not H.areaSeen[area] then
+		H.areaSeen[area] = true
+		__log(string.format("Zona vista: \"%s\" -> %s", area,
+			allowed and "SÍ avisa" or "NO avisa (está en NO_NOTIFY_AREAS)"))
+	end
 	return allowed
 end
 
@@ -1322,6 +1349,29 @@ end
 
 local warnedUnknownRarity = {}
 
+-- (v6.4) Un huevo que SÍ cumple rareza y valor pero no se mandó: deja dicho por qué, una sola vez.
+-- Se ve en la consola (F9) y en workspace/EggHunterHub_boot.log.
+function H.logSkipped(e)
+	if not C.NOTIFY_RARITIES[e.rarity.name] then return end
+	if e.moneyRaw < C.MIN_NOTIFY_VALUE then return end
+	H.skipLogged = H.skipLogged or {}
+	local k = notifyKey(e)
+	if H.skipLogged[k] then return end
+	H.skipLogged[k] = true
+	local why
+	if not areaAllowed(e) then
+		why = "zona apagada: " .. tostring(e.area)
+	elseif not isNotifiable(e) then
+		why = "no disponible: " .. tostring(e.reason or e.status)
+	elseif sentUids[k] then
+		why = "ya se avisó en este servidor"
+	else
+		why = "motivo desconocido"
+	end
+	__log(string.format("NO avisé %s (%s · $%s/s · x%.2f · %s): %s",
+		tostring(e.name), tostring(e.rarity.name), tostring(e.money), e.scale, tostring(e.area), why))
+end
+
 local function notifyRadar(list)
 	if not C.RELAY_CONFIGURED or not httpRequest or sending then return end
 	if _G.EggHunterInstance ~= INSTANCE_ID then return end
@@ -1338,8 +1388,9 @@ local function notifyRadar(list)
 	for _, e in ipairs(list) do
 		if isAutoNotifyCandidate(e) then
 			table.insert(pending, e)
-		elseif e.rarity == UNKNOWN_RARITY then
-			unknownNames[e.name] = true
+		else
+			if e.rarity == UNKNOWN_RARITY then unknownNames[e.name] = true end
+			pcall(H.logSkipped, e)   -- (v6.4) deja anotado por qué este no se mandó
 		end
 	end
 
