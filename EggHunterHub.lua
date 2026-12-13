@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v6.8 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.0 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -50,7 +50,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v6.8 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v7.0 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -207,7 +207,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "6.8"
+C.VERSION = "7.0"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -276,6 +276,9 @@ C.ALWAYS_NOTIFY_AREAS = {
 -- Cosmic, Cherry Blossom, zonas nuevas...) NO avisa secretos. Eternal y Divine siguen con las
 -- reglas de arriba. Para agregar una zona, pon aquí una palabra de su nombre.
 C.SECRET_AREAS = { "enchanted", "alien", "tundra" }
+-- (v6.9) Zonas que NUNCA avisan nada, de ninguna rareza (por trozo de texto, SIN espacios).
+-- "torment" atrapa "Storm Torment", "StormTorment", "Stormtorment_02", etc. Gana sobre todas las listas de arriba.
+C.BLOCK_AREAS = { "torment" }
 
 -- La clave puede vivir en un archivo local (así no queda escrita en el código de GitHub)
 if canFile then
@@ -885,6 +888,19 @@ end
 local areaOk = {}
 local function areaAllowed(e)
 	local area = tostring(e.area or "")
+	-- (v6.9) Zonas bloqueadas del todo: nada sale de ahí
+	H.blockedAreaOk = H.blockedAreaOk or {}
+	local blocked = H.blockedAreaOk[area]
+	if blocked == nil then
+		local flatB = area:lower():gsub("[^%a%d]+", "")
+		blocked = false
+		for _, key in ipairs(C.BLOCK_AREAS) do
+			if flatB:find(key, 1, true) then blocked = true break end
+		end
+		H.blockedAreaOk[area] = blocked
+		if blocked then __log(string.format("Zona vista: \"%s\" -> NO avisa nada (está en C.BLOCK_AREAS)", area)) end
+	end
+	if blocked then return false end
 	-- (v6.8) Secretos: solo Bosque Encantado, Alien, Tundra y Navidad
 	if e.rarity and e.rarity.name == "Secret" then
 		H.secretAreaOk = H.secretAreaOk or {}   -- en H: no suma variables locales (límite de 200)
