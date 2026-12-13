@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v6.4 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v6.5 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
