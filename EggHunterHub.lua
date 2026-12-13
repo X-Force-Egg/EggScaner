@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v6.6 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v6.5 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,14 +8,6 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
-
-  NOVEDADES v6.5 (el primer aviso del ciclo ya no llega tarde):
-    · Antes el primer aviso tras el reinicio salía ~10 s tarde. Dos causas: se esperaban 6 s a propósito
-      (NOTIFY_RENEW_SETTLE) y encima el escaneo iba a su ritmo normal de 4 s. Ahora la espera es de 2 s
-      y, pegado al reinicio, se escanea cada 1,2 s. Medido: ~10 s -> ~4 s.
-    · Quien protege de avisar un huevo a medio salir NO era esa espera, es revalidate(): vuelve a
-      escanear y descarta el huevo si cambió de versión o ya no está disponible. Eso sigue igual.
-    · Los escaneos rápidos son al servidor de Roblox, no al Worker: no gastan peticiones de Cloudflare.
 
   PRECIOS EN CALIENTE (v6.2): sube precios.lua a GitHub y en máximo ~5 min (C.PRICE_CHECK_SECONDS) todos los bots
   lo aplican sin reiniciar ni esperar a saltar de servidor.
@@ -58,7 +50,7 @@ end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v6.5 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v6.4 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -164,12 +156,10 @@ C.FPS_CAP = 20                 -- límite de FPS en bajo consumo (si tu ejecutor
 C.AVAILABLE_STATES = { Slot = true, Dropped = true }
 C.NOTIFY_UNKNOWN_STATE = true
 C.STALE_CLEAR_SECONDS = 12
-C.REVALIDATE_SETTLE = 0.5      -- (v6.5) era 1.2
+C.REVALIDATE_SETTLE = 1.2
 C.REVALIDATE_TIMEOUT = 6
 C.NOTIFY_MIN_REMAINING = 25
-C.NOTIFY_RENEW_SETTLE = 2      -- (v6.5) era 6: con 6 el primer aviso del ciclo salía ~10 s tarde.
-                               -- La red de seguridad de verdad es revalidate(), que vuelve a escanear
-                               -- y descarta el huevo si cambió de versión o ya no está disponible.
+C.NOTIFY_RENEW_SETTLE = 6
 C.DROPPED_PRIORITY_BOOST = 2
 C.NOTIFY_HOP_GRACE = 6
 
@@ -216,16 +206,8 @@ C.DRY_LOAD_GRACE = 12
 C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
--- (v6.5) Ventana de renovación: los huevos nuevos salen TODOS de golpe en el segundo 0 del ciclo.
--- Con el ritmo normal (4 s) el bot podía tardar hasta 4 s solo en enterarse. Aquí se escanea más
--- seguido un momento antes y un rato después del reinicio. Son escaneos al servidor de Roblox,
--- NO peticiones al Worker: esto no gasta nada del límite de Cloudflare.
-C.RENEW_PRE_SECONDS = 5        -- segundos ANTES del reinicio con escaneo rápido (para pillarlo en el acto)
-C.RENEW_FAST_SECONDS = 14      -- segundos DESPUÉS del reinicio con escaneo rápido
-C.RENEW_SCAN_DELAY = 1.2       -- ritmo de escaneo dentro de esa ventana
-
 -- Worker compartido
-C.VERSION = "6.5"
+C.VERSION = "6.4"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -315,7 +297,6 @@ local IS_MOBILE = UserInputService.TouchEnabled and not UserInputService.Keyboar
 if IS_MOBILE then
 	C.AUTO_REFRESH_SECONDS = 5.5
 	C.ARRIVAL_SCAN_DELAY = 2.5
-	C.RENEW_SCAN_DELAY = 1.5
 	C.HOP_JITTER = 2.5
 end
 
@@ -2441,24 +2422,11 @@ UI.onAutoHop = function()
 	end
 end
 
--- (v6.5) ¿Estamos pegados al reinicio del ciclo? Va en H para no sumar variables locales
--- al bloque principal (Luau solo permite 200).
-function H.renewWindow()
-	local phase = cyclePhase()
-	if not phase then return false end   -- todavía calibrando: sin reloj del ciclo, ritmo normal
-	return phase >= C.CYCLE_SECONDS - C.RENEW_PRE_SECONDS or phase <= C.RENEW_FAST_SECONDS
-end
-
 task.spawn(function()
 	while UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
 		local wait = scanDelay
 		-- Descansando: no hay nada que buscar hasta la renovación, se escanea más espaciado
 		if restMode and failStreak == 0 and wait < C.REST_SCAN_SECONDS then wait = C.REST_SCAN_SECONDS end
-		-- ...salvo pegado al reinicio: ahí manda el ritmo rápido (si está fallando, no insisto más)
-		if failStreak == 0 and wait > C.RENEW_SCAN_DELAY then
-			local okW, inWin = pcall(H.renewWindow)
-			if okW and inWin then wait = C.RENEW_SCAN_DELAY end
-		end
 		task.wait(wait)
 		if autoRefresh then
 			local ok, err = pcall(loadEggs)
