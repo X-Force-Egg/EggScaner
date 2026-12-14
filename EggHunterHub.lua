@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.3"
+local SELF_VERSION = "7.7"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -178,6 +178,9 @@ C.STUCK_HOP_SECONDS = 75       -- sin ningún escaneo bueno en este tiempo = sal
 C.SAVE_DEBOUNCE = 0.7          -- agrupa escrituras del archivo de estado
 C.PRICE_CHECK_SECONDS = 300    -- cada cuánto revisa GitHub si hay un precios.lua nuevo (se aplica al instante, sin saltar)
 C.KEY_FILE = "EggHunterHub_key.txt"
+C.VERSION_FILE = "version.txt" -- v7.5: archivo diminuto en GitHub con solo el número (ej. 7.5). Se mira primero
+                               -- y el script entero (99 KB) solo se baja si de verdad hay algo nuevo.
+                               -- Si no existe o está raro, se hace como antes: bajar y comparar.
 C.UPDATE_CHECK_SECONDS = 0     -- v7.2: 0 = revisa GitHub EN CADA SALTO; lo que baje se usa desde el salto
                                -- siguiente. Antes eran 1200 s (20 min) y una versión nueva tardaba en entrar.
 
@@ -189,9 +192,15 @@ C.FPS_CAP = 20                 -- límite de FPS en bajo consumo (si tu ejecutor
 C.AVAILABLE_STATES = { Slot = true, Dropped = true }
 C.NOTIFY_UNKNOWN_STATE = true
 C.STALE_CLEAR_SECONDS = 12
+C.REVALIDATE_UNTIL = 10        -- v7.7: 45 -> 10. Todos los huevos salen de golpe al reinicio, así que pasados
+                               -- 10 s del ciclo ya no hay nada que revalidar: se manda lo que se acaba de ver,
+                               -- sin esperar 1.2 s ni repetir el escaneo. Como los avisos no se abren hasta el
+                               -- segundo 6, en la práctica solo se revalida entre el 6 y el 10.
+                               -- Ponlo en 300 si alguna vez quieres volver a revalidar siempre.
 C.REVALIDATE_SETTLE = 1.2
 C.REVALIDATE_TIMEOUT = 6
-C.NOTIFY_MIN_REMAINING = 25
+C.NOTIFY_MIN_REMAINING = 60    -- v7.4: 25 -> 60. Con menos de un minuto para la renovacion NO se avisa nada:
+                               -- una tarjeta que vive 30 s no le sirve a nadie, solo ensucia el radar.
 C.NOTIFY_RENEW_SETTLE = 6
 C.DROPPED_PRIORITY_BOOST = 2
 C.NOTIFY_HOP_GRACE = 6
@@ -204,8 +213,8 @@ C.FILL_STABLE_SECONDS = 8
 
 -- Salto de servidor (Optimizado Multi-Bot)
 C.SCRIPT_URL = "https://raw.githubusercontent.com/X-Force-Egg/EggScaner/main/EggHunterHub.lua"
-C.HOP_DELAY_SECONDS = 4
-C.HOP_JITTER = 2
+C.HOP_DELAY_SECONDS = 2        -- v7.6: 4 -> 2 (el aviso ya sale al momento, no hay que esperarle)
+C.HOP_JITTER = 1.5
 C.SCAN_TIMEOUT = 25
 C.MIN_PLAYERS = 1              -- mínimo real: nunca se salta a un servidor con menos jugadores que esto (0 = vacío/muriendo)
 C.PREFER_MIN_PLAYERS = 2       -- primero se intentan servidores con al menos tantos jugadores
@@ -229,18 +238,19 @@ C.CALIBRATION_MAX_STAY = 420   -- calibrando: máximo en un servidor; luego sigu
 
 -- Salto cuando NO hay raro (true = sigue buscando en otros servidores durante la ventana)
 C.HOP_WHEN_DRY = true
-C.DRY_HOP_DELAY = 2            --
-C.DRY_HOP_JITTER = 1           -- variación al azar del salto sin raro
+C.DRY_HOP_DELAY = 1            -- v7.6: 2 -> 1 ·
+C.DRY_HOP_JITTER = 0.8         -- v7.6: 1 -> 0.8 · variación al azar del salto sin raro
 C.DRY_SCANS_NEEDED = 2
 C.DRY_SCANS_FULL = 1           -- con el servidor ya lleno (EXPECTED_EGGS x FILL_RATIO) basta 1 escaneo sin raro
 C.MIN_HOP_INTERVAL = 10        -- piso anti-"Flooded": segundos mínimos entre un salto normal y el siguiente
 C.DRY_MIN_EGGS = 10
-C.DRY_LOAD_GRACE = 12
+C.DRY_LOAD_GRACE = 8           -- v7.5: 12 -> 8. Es la espera antes de dar por vacío un servidor que no carga
+                               -- huevos; bajarla hace que se salga antes de los servidores muertos.
 C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "7.3"
+C.VERSION = "7.7"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -278,9 +288,13 @@ C.HOLD_IF_ALONE = true
 C.CYCLE_MODE = "reloj"   -- horario fijo del juego: renueva cada 5 min en punto (ej. 7:20, 7:25...). Sin calibrar. ("auto" = calibrar solo)
 C.CYCLE_SECONDS = 300
 C.CYCLE_OFFSET = 0          -- segundo (dentro de los 300 s) en que salen los huevos nuevos. 0 = justo en :00 / :05 / :10... Si salen unos segundos tarde, súbelo (ej. 3)
-C.SEARCH_WINDOW = 265   -- v7.1: 235 -> 265. Antes dejaban de buscar con 1:05 de sobra; ahora siguen hasta 0:35
-                        -- (los avisos se cierran igual con NOTIFY_MIN_REMAINING, y quedan ~35 s para asentarse)
-C.QUICK_WINDOW = 60
+C.SEARCH_WINDOW = 235   -- v7.4: vuelve a 235. Subirlo a 265 fue un error mio: los bots seguian saltando y
+                        -- avisaban criaturas que morian en 35 s. Con 235 dejan de buscar a los 3:55 y les
+                        -- sobra tiempo para estar quietos y listos cuando el juego renueva los huevos.
+C.QUICK_WINDOW = 235    -- v7.5: 60 -> 235 (igual que SEARCH_WINDOW). Antes, el bot que no veía un raro en el
+                        -- primer minuto se quedaba PARADO los 4 minutos restantes. Los huevos no cambian hasta
+                        -- la renovación, pero los OTROS servidores tienen huevos distintos: seguir saltando sí
+                        -- encuentra. Si gastan mucha batería o salen errores de teleport, bájalo otra vez.
 C.CALIBRATION_TIMEOUT = 1500
 C.MIN_NEW_FOR_SAMPLE = 10
 C.CYCLE_RESET = false
@@ -337,9 +351,11 @@ C.MUTATION_MULTIPLIERS = { Silver = 1.25, Golden = 2, Rainbow = 2.5 }
 -- Ajustes automáticos para móvil
 local IS_MOBILE = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 if IS_MOBILE then
-	C.AUTO_REFRESH_SECONDS = 5.5
-	C.ARRIVAL_SCAN_DELAY = 2.5
-	C.HOP_JITTER = 2.5
+	-- v7.6: más vivo que antes (4 / 1.5 / 1.5). Con el render 3D apagado el escaneo es una sola llamada al
+	-- servidor, así que el teléfono lo aguanta. Si notas que se calientan, súbelos otra vez.
+	C.AUTO_REFRESH_SECONDS = 4
+	C.ARRIVAL_SCAN_DELAY = 1.5
+	C.HOP_JITTER = 1.5
 end
 
 --==================================================
@@ -472,6 +488,7 @@ end
 local QUEUE_CODE = string.format([[
 local url = %q
 local UPD_EVERY = %d
+local VURL = %q
 local UPD_FILE = "EggHunterHub_upd.txt"
 local CACHE = "EggHunterHub.lua"
 local files = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
@@ -538,6 +555,17 @@ local function checkUpdate(current)
 	_G.EggHunterUpdChecked = true
 	if not updateDue() then return end
 	task.spawn(function()
+		-- Primero el archivito de versión: si no hay nada más nuevo, no se baja el script entero
+		if VURL ~= "" then
+			local vtxt = httpGet(VURL, 8)
+			if type(vtxt) == "string" then
+				local limpio = vtxt:gsub("%%s", "")
+				if #limpio > 0 and #limpio <= 10 and verOf('C.VERSION = "' .. limpio .. '"') <= verOf(current) then
+					if files then pcall(writefile, UPD_FILE, tostring(os.time())) end
+					return
+				end
+			end
+		end
 		for i = 1, 3 do
 			local src = httpGet(url, 12)
 			if compile(src) then
@@ -590,7 +618,8 @@ for attempt = 1, 20 do
 	end
 	task.wait(math.min(attempt * 5, 30))
 end
-]], C.SCRIPT_URL, math.floor(C.UPDATE_CHECK_SECONDS))
+]], C.SCRIPT_URL, math.floor(C.UPDATE_CHECK_SECONDS),
+	C.VERSION_FILE ~= "" and (C.BASE_URL .. C.VERSION_FILE) or "")
 
 local function ensureQueued()
 	if _G.EggHunterQueued or not C.QUEUE_ON_BOOT or C.SCRIPT_URL == "" or type(queueOnTeleport) ~= "function" then return end
@@ -675,6 +704,20 @@ if canFile and C.SCRIPT_URL ~= "" and not _G.EggHunterUpdChecked and H.updateDue
 	task.spawn(function()
 		pcall(function()
 			task.wait(6)
+			-- v7.5: primero el archivito de versión. Si GitHub no trae nada más nuevo, no se baja el script.
+			if C.VERSION_FILE ~= "" then
+				local vtxt = H.httpGet(C.BASE_URL .. C.VERSION_FILE, 8)
+				if type(vtxt) == "string" then
+					local limpio = vtxt:gsub("%s", "")
+					if #limpio > 0 and #limpio <= 10 then
+						local remoto = __verOfText(limpio)
+						if remoto > 0 and remoto <= __verOfText(C.VERSION) then
+							H.markChecked("EggHunterHub_upd.txt")
+							return   -- al día: ni un byte de más
+						end
+					end
+				end
+			end
 			local src = fetchText(C.SCRIPT_URL, 3)
 			if not (src and #src > 5000 and type(loadstring) == "function" and loadstring(src)) then return end
 			local old = isfile("EggHunterHub.lua") and readfile("EggHunterHub.lua") or nil
@@ -1412,9 +1455,17 @@ local function deliver(pending)
 		local blocked, why = cycleBlocksNotify()
 		if blocked then return sent, false, 0, "", discarded, why end
 
-		local valid, verr = revalidate(candidates)
-		if not valid then return sent, false, 0, "", discarded, verr end
-		discarded += #candidates - #valid
+		-- v7.6: la revalidación (esperar + volver a escanear) solo hace falta justo tras la renovación.
+		-- Fuera de esa ventana se manda lo que se acaba de ver, que tiene segundos de antigüedad.
+		local valid, verr
+		local phNow = cyclePhase()
+		if phNow == nil or phNow < C.REVALIDATE_UNTIL then
+			valid, verr = revalidate(candidates)
+			if not valid then return sent, false, 0, "", discarded, verr end
+			discarded += #candidates - #valid
+		else
+			valid = candidates
+		end
 
 		local claimed = {}
 		for _, e in ipairs(valid) do
@@ -2729,7 +2780,7 @@ if state.autoHop then
 		or "Salto automático activado: solo salta si hay raro aquí", THEME.Green)
 end
 
-task.delay(0.8, loadEggs)
+task.delay(0.5, loadEggs)   -- v7.6: 0.8 -> 0.5, se escanea apenas llega
 -- Pide la lista de servidores apenas llego (si ya hay una fresca en caché no hace nada),
 -- así el primer salto no tiene que esperar a Roblox.
 if state.autoHop then task.delay(1.5, prefetchList) end
