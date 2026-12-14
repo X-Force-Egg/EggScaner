@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.9"
+local SELF_VERSION = "7.10"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -250,7 +250,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "7.9"
+C.VERSION = "7.10"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -334,7 +334,7 @@ C.ALWAYS_NOTIFY_AREAS = {
 C.SECRET_AREAS = { "enchanted", "alien", "tundra" }
 -- (v6.9) Zonas que NUNCA avisan nada, de ninguna rareza (por trozo de texto, SIN espacios).
 -- "torment" atrapa "Storm Torment", "StormTorment", "Stormtorment_02", etc. Gana sobre todas las listas de arriba.
-C.BLOCK_AREAS = { "torment" }
+C.BLOCK_AREAS = { "torment", "stormlands" }   -- v7.10: Stormlands fuera; no sale nada de esa zona
 
 -- La clave puede vivir en un archivo local (así no queda escrita en el código de GitHub)
 if canFile then
