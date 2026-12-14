@@ -13,6 +13,30 @@
   lo aplican sin reiniciar ni esperar a saltar de servidor.
 ]]
 
+-- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
+-- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
+local SELF_VERSION = "7.3"
+
+-- Lee el número de versión ("7.2" -> 7002).
+-- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
+-- de versiones lo encontraría ANTES que la declaración de verdad y leería basura (rompería la actualización).
+local VNEEDLE = "C.VERSION" .. ' = "'
+local function __verOfText(v)
+	local dot = string.find(v, ".", 1, true)
+	local maj = tonumber(dot and string.sub(v, 1, dot - 1) or v) or 0
+	local min = tonumber(dot and string.sub(v, dot + 1) or "0") or 0
+	return maj * 1000 + min
+end
+local function __verNum(src)
+	if type(src) ~= "string" then return 0 end
+	local _, b = string.find(src, VNEEDLE, 1, true)
+	if not b then return 0 end
+	local e = string.find(src, '"', b + 1, true)
+	if not e then return 0 end
+	return __verOfText(string.sub(src, b + 1, e - 1))
+end
+local SELF_VERNUM = __verOfText(SELF_VERSION)
+
 -- LANZADOR: el autoexec nunca se queda viejo. Si ya hay una copia local en workspace
 -- (EggHunterHub.lua, la que se actualiza sola desde GitHub) se corre esa y esta copia se retira.
 -- Si no hay copia local (primera vez) o está dañada, sigue con este mismo archivo.
@@ -23,6 +47,14 @@ if not _G.EggHunterLocalRun
 		if not isfile("EggHunterHub.lua") then return nil end
 		local srcL = readfile("EggHunterHub.lua")
 		if type(srcL) ~= "string" or #srcL < 5000 then return nil end
+		-- v7.2: solo se le cede el paso a la copia de workspace si es IGUAL O MÁS NUEVA que esta.
+		-- Antes se le cedía siempre: poner el archivo nuevo en autoexec no servía de nada mientras en
+		-- workspace quedara el viejo (arrancaba el viejo y parecía que el cambio no se había aplicado).
+		if __verNum(srcL) < SELF_VERNUM then
+			print(string.format("[EggHunter] la copia de workspace es vieja (%d < %d): arranco con esta",
+				__verNum(srcL), SELF_VERNUM))
+			return nil
+		end
 		return loadstring(srcL)
 	end)
 	if okL and type(fnL) == "function" then
@@ -146,7 +178,8 @@ C.STUCK_HOP_SECONDS = 75       -- sin ningún escaneo bueno en este tiempo = sal
 C.SAVE_DEBOUNCE = 0.7          -- agrupa escrituras del archivo de estado
 C.PRICE_CHECK_SECONDS = 300    -- cada cuánto revisa GitHub si hay un precios.lua nuevo (se aplica al instante, sin saltar)
 C.KEY_FILE = "EggHunterHub_key.txt"
-C.UPDATE_CHECK_SECONDS = 1200  -- cada cuánto revisa GitHub si hay versión nueva (0 = en cada salto)
+C.UPDATE_CHECK_SECONDS = 0     -- v7.2: 0 = revisa GitHub EN CADA SALTO; lo que baje se usa desde el salto
+                               -- siguiente. Antes eran 1200 s (20 min) y una versión nueva tardaba en entrar.
 
 -- Bajo consumo (recomendado para bots 24/7). La UI del hub sigue visible.
 C.LOW_POWER_MODE = true        -- apaga el render 3D (pantalla del juego en negro); pon false si quieres verlo
@@ -207,7 +240,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "7.1"
+C.VERSION = "7.3"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -648,6 +681,24 @@ if canFile and C.SCRIPT_URL ~= "" and not _G.EggHunterUpdChecked and H.updateDue
 			-- solo reemplaza si GitHub trae la misma versión o una más nueva (nunca baja de versión)
 			if src ~= old and H.verOf(src) >= H.verOf(old) then writefile("EggHunterHub.lua", src) end
 			H.markChecked("EggHunterHub_upd.txt")
+
+			-- v7.3: si GitHub trae una versión MÁS NUEVA que la que está corriendo, se arranca AL MOMENTO,
+			-- sin esperar al siguiente salto. Así no hay que tocar la copia de autoexec nunca: basta con
+			-- subir el archivo a GitHub. Solo una vez por servidor, y solo si es estrictamente más nueva.
+			if not _G.EggHunterHotLoaded and __verNum(src) > __verOfText(C.VERSION) then
+				local fn = loadstring(src)
+				if fn then
+					_G.EggHunterHotLoaded = true
+					__log(string.format("Versión nueva en GitHub (%d > %d): la arranco ya mismo",
+						__verNum(src), __verOfText(C.VERSION)))
+					_G.EggHunterLocalRun = true   -- la copia nueva no debe volver a pasar por el lanzador
+					_G.EggHunterBootAt = nil      -- esta recarga es a propósito, no es un doble arranque
+					task.spawn(function()
+						local okHot, errHot = pcall(fn)
+						if not okHot then warn("[EggHunter] la versión nueva falló al arrancar: " .. tostring(errHot)) end
+					end)
+				end
+			end
 		end)
 	end)
 end
@@ -2682,6 +2733,11 @@ task.delay(0.8, loadEggs)
 -- Pide la lista de servidores apenas llego (si ya hay una fresca en caché no hace nada),
 -- así el primer salto no tiene que esperar a Roblox.
 if state.autoHop then task.delay(1.5, prefetchList) end
+
+if SELF_VERSION ~= C.VERSION then
+	__log("AVISO: SELF_VERSION (" .. tostring(SELF_VERSION) .. ") no coincide con C.VERSION ("
+		.. tostring(C.VERSION) .. "). Ponlos iguales o el lanzador no reconocerá esta versión.")
+end
 
 __log(string.format("v%s LISTO • autoHop=%s • bajo consumo=%s • lista vía Worker=%s • latido=%s • placeId=%s",
 	C.VERSION, tostring(state.autoHop), tostring(C.LOW_POWER_MODE),
