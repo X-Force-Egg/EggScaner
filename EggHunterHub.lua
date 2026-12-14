@@ -207,7 +207,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "7.0"
+C.VERSION = "7.1"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -245,7 +245,8 @@ C.HOLD_IF_ALONE = true
 C.CYCLE_MODE = "reloj"   -- horario fijo del juego: renueva cada 5 min en punto (ej. 7:20, 7:25...). Sin calibrar. ("auto" = calibrar solo)
 C.CYCLE_SECONDS = 300
 C.CYCLE_OFFSET = 0          -- segundo (dentro de los 300 s) en que salen los huevos nuevos. 0 = justo en :00 / :05 / :10... Si salen unos segundos tarde, súbelo (ej. 3)
-C.SEARCH_WINDOW = 235
+C.SEARCH_WINDOW = 265   -- v7.1: 235 -> 265. Antes dejaban de buscar con 1:05 de sobra; ahora siguen hasta 0:35
+                        -- (los avisos se cierran igual con NOTIFY_MIN_REMAINING, y quedan ~35 s para asentarse)
 C.QUICK_WINDOW = 60
 C.CALIBRATION_TIMEOUT = 1500
 C.MIN_NEW_FOR_SAMPLE = 10
@@ -1387,6 +1388,20 @@ local function deliver(pending)
 	return sent, false, 0, "", discarded
 end
 
+-- v7.1 ARREGLO: al renovarse los huevos hay criaturas NUEVAS, aunque repitan el mismo uid. Antes, un bot que
+-- se quedaba en el mismo servidor seguía recordando "ya avisé esto" del ciclo anterior (sentUids nunca se
+-- borraba) y se quedaba mudo: solo avisaban los bots que habían saltado, porque el JobId les cambiaba la clave.
+-- El ciclo en curso se guarda en _G para que un reinicio del script DENTRO del mismo ciclo no avise dos veces.
+function H.forgetSentOnRenew()
+	local phase = cyclePhase()
+	if not phase then return end
+	local start = math.floor(serverClock() - phase + 0.5)
+	if _G.EggHunterSentCycle == start then return end
+	_G.EggHunterSentCycle = start
+	table.clear(sentUids)
+	H.skipLogged = nil
+end
+
 local function isAutoNotifyCandidate(e)
 	return C.NOTIFY_RARITIES[e.rarity.name] and e.moneyRaw >= C.MIN_NOTIFY_VALUE
 		and areaAllowed(e) and isNotifiable(e) and not sentUids[notifyKey(e)]
@@ -1428,6 +1443,8 @@ local function notifyRadar(list)
 		setRadarStatus("Radar en pausa: " .. why, 6)
 		return
 	end
+
+	pcall(H.forgetSentOnRenew)   -- v7.1: huevos nuevos = se puede volver a avisar todo
 
 	local pending, unknownNames = {}, {}
 	for _, e in ipairs(list) do
@@ -2472,6 +2489,14 @@ task.spawn(function()
 		local wait = scanDelay
 		-- Descansando: no hay nada que buscar hasta la renovación, se escanea más espaciado
 		if restMode and failStreak == 0 and wait < C.REST_SCAN_SECONDS then wait = C.REST_SCAN_SECONDS end
+		-- v7.1: no dormirse pasado el instante en que se abren los avisos. Antes cada bot escaneaba cuando le
+		-- tocaba su propio temporizador (hasta 5.5 s de diferencia entre unos y otros); ahora todos miran casi
+		-- a la vez. El pellizco al azar evita que los 50 golpeen al Worker en el mismo milisegundo.
+		local okPh, ph = pcall(cyclePhase)
+		if okPh and ph then
+			local toOpen = (C.NOTIFY_RENEW_SETTLE - ph) % C.CYCLE_SECONDS
+			if toOpen < wait then wait = math.max(0.3, toOpen + 0.1 + math.random() * 0.4) end
+		end
 		task.wait(wait)
 		if autoRefresh then
 			local ok, err = pcall(loadEggs)
