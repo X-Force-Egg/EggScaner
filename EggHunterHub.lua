@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.10"
+local SELF_VERSION = "7.11"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -202,6 +202,9 @@ C.REVALIDATE_TIMEOUT = 6
 C.NOTIFY_MIN_REMAINING = 60    -- v7.4: 25 -> 60. Con menos de un minuto para la renovacion NO se avisa nada:
                                -- una tarjeta que vive 30 s no le sirve a nadie, solo ensucia el radar.
 C.NOTIFY_RENEW_SETTLE = 6
+-- NOTA (v7.11): no hace falta un ajuste de "no saltar antes del reinicio". El bot ya deja de saltar en el
+-- segundo C.SEARCH_WINDOW (235), o sea 65 s antes de la renovacion: a partir de ahi entra en descanso
+-- (la rama "stale") y se queda quieto hasta que renueven los huevos.
 C.DROPPED_PRIORITY_BOOST = 2
 C.NOTIFY_HOP_GRACE = 6
 
@@ -250,7 +253,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "7.10"
+C.VERSION = "7.11"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -335,6 +338,10 @@ C.SECRET_AREAS = { "enchanted", "alien", "tundra" }
 -- (v6.9) Zonas que NUNCA avisan nada, de ninguna rareza (por trozo de texto, SIN espacios).
 -- "torment" atrapa "Storm Torment", "StormTorment", "Stormtorment_02", etc. Gana sobre todas las listas de arriba.
 C.BLOCK_AREAS = { "torment", "stormlands" }   -- v7.10: Stormlands fuera; no sale nada de esa zona
+-- (v7.11) Zonas donde los ETERNAL ya no avisan (por trozo de texto, SIN espacios). Las demas rarezas de
+-- esas zonas siguen saliendo igual; para callar la zona entera usa C.BLOCK_AREAS.
+-- "blossom" atrapa "Cherry Blossom", "CherryBlossom", "Blossom Garden"...
+C.NO_ETERNAL_AREAS = { "cosmic", "blossom" }
 
 -- La clave puede vivir en un archivo local (así no queda escrita en el código de GitHub)
 if canFile then
@@ -1027,6 +1034,23 @@ local function areaAllowed(e)
 				okS and "SÍ avisa" or "NO avisa (no está en C.SECRET_AREAS ni es de Navidad)"))
 		end
 		return okS
+	end
+	-- (v7.11) Eternal: zonas donde ya no se quieren. No toca las otras rarezas de esa zona.
+	if e.rarity and e.rarity.name == "Eternal" and #C.NO_ETERNAL_AREAS > 0 then
+		H.eternalAreaNo = H.eternalAreaNo or {}
+		local ne = H.eternalAreaNo[area]
+		if ne == nil then
+			local flatE = area:lower():gsub("[^%a%d]+", "")
+			ne = false
+			for _, key in ipairs(C.NO_ETERNAL_AREAS) do
+				if flatE:find(key, 1, true) then ne = true break end
+			end
+			H.eternalAreaNo[area] = ne
+			if ne then
+				__log(string.format("Zona vista (eternos): \"%s\" -> NO avisa eternos (esta en C.NO_ETERNAL_AREAS)", area))
+			end
+		end
+		if ne then return false end
 	end
 	local cached = areaOk[area]
 	if cached ~= nil then return cached end
