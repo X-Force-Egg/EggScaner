@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.7"
+local SELF_VERSION = "7.8"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -250,7 +250,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "7.7"
+C.VERSION = "7.8"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -287,7 +287,15 @@ C.HOLD_IF_ALONE = true
 -- Ciclo
 C.CYCLE_MODE = "reloj"   -- horario fijo del juego: renueva cada 5 min en punto (ej. 7:20, 7:25...). Sin calibrar. ("auto" = calibrar solo)
 C.CYCLE_SECONDS = 300
-C.CYCLE_OFFSET = 0          -- segundo (dentro de los 300 s) en que salen los huevos nuevos. 0 = justo en :00 / :05 / :10... Si salen unos segundos tarde, súbelo (ej. 3)
+-- SEGUNDO (dentro de los 300 s) EN QUE SALEN DE VERDAD LOS HUEVOS NUEVOS.
+-- v7.8: estaba en 0, o sea "salen justo en :00, :05, :10". Pero el radar medía que las tarjetas entraban en el
+-- segundo 190 del ciclo: los huevos salen ~3 minutos más tarde de lo que los bots creían. Con el 0, la ventana
+-- de avisos (del segundo 6 al 240) caía casi entera ANTES de que hubiera huevos nuevos que avisar, y se cerraba
+-- a los 50 s de empezar a haberlos. Por eso llegaban tan pocas tarjetas y tan tarde.
+--
+-- CÓMO AJUSTARLO: entra como administrador y mira el texto del radar ("oleada 9-30 s"). Si la oleada te sale
+-- empezando en un número alto, SÚMALE ese número a este valor. Si te sale empezando entre 9 y 30, está bien.
+C.CYCLE_OFFSET = 185
 C.SEARCH_WINDOW = 235   -- v7.4: vuelve a 235. Subirlo a 265 fue un error mio: los bots seguian saltando y
                         -- avisaban criaturas que morian en 35 s. Con 235 dejan de buscar a los 3:55 y les
                         -- sobra tiempo para estar quietos y listos cuando el juego renueva los huevos.
