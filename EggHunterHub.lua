@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.11"
+local SELF_VERSION = "7.12"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -253,7 +253,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 2
 
 -- Worker compartido
-C.VERSION = "7.11"
+C.VERSION = "7.12"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -330,8 +330,8 @@ C.ALWAYS_NOTIFY_AREAS = {
 	"enchanted", "christmas", "xmas", "navidad", "santa", "holiday", "winterfest",
 	"gingerbread", "candy", "candycane", "nutcracker", "krampus", "elf", "northpole", "reindeer",
 }
--- (v6.8) SECRETOS: solo avisan los de estas zonas (por trozo de texto, SIN espacios) y los de
--- Navidad (las palabras navideñas de C.ALWAYS_NOTIFY_AREAS). Cualquier otra zona (Titan, Templo,
+-- (v6.8) SECRETOS: solo avisan los de estas zonas (por trozo de texto, SIN espacios).
+-- (v7.12) Las zonas de Navidad YA NO avisan secretos (Eternal y Divine de Navidad siguen igual). Cualquier otra zona (Titan, Templo,
 -- Cosmic, Cherry Blossom, zonas nuevas...) NO avisa secretos. Eternal y Divine siguen con las
 -- reglas de arriba. Para agregar una zona, pon aquí una palabra de su nombre.
 C.SECRET_AREAS = { "enchanted", "alien", "tundra" }
@@ -952,6 +952,7 @@ local function buildEgg(egg, now)
 	local name = egg.AssetCategory or egg.Name or egg.name or egg.Type or "Desconocido"
 	local scale = tonumber(egg.AssetScale or egg.Scale or egg.Size) or 0
 	local money, unknownMuts = calculateValue(name, scale, muts)
+	local baseMoney = #muts > 0 and calculateValue(name, scale, {}) or money   -- (v7.12) valor sin mutaciones
 
 	local stateName = type(egg.State) == "string" and egg.State or nil
 	local dropped = stateName == "Dropped"
@@ -970,6 +971,7 @@ local function buildEgg(egg, now)
 		mutList = muts,
 		unknownMuts = unknownMuts,
 		money = formatMoney(money),
+		baseMoneyRaw = baseMoney,
 		moneyRaw = money,
 		priority = money * (dropped and C.DROPPED_PRIORITY_BOOST or 1),
 		rarity = RARITIES[RARITY_TABLE[name]] or UNKNOWN_RARITY,
@@ -1011,7 +1013,7 @@ local function areaAllowed(e)
 		if blocked then __log(string.format("Zona vista: \"%s\" -> NO avisa nada (está en C.BLOCK_AREAS)", area)) end
 	end
 	if blocked then return false end
-	-- (v6.8) Secretos: solo Bosque Encantado, Alien, Tundra y Navidad
+	-- (v6.8/v7.12) Secretos: solo Bosque Encantado, Alien y Tundra (Navidad ya no)
 	if e.rarity and e.rarity.name == "Secret" then
 		H.secretAreaOk = H.secretAreaOk or {}   -- en H: no suma variables locales (límite de 200)
 		local sc = H.secretAreaOk[area]
@@ -1021,17 +1023,13 @@ local function areaAllowed(e)
 		for _, key in ipairs(C.SECRET_AREAS) do
 			if flatS:find(key, 1, true) then okS = true break end
 		end
-		if not okS then
-			for _, key in ipairs(C.ALWAYS_NOTIFY_AREAS) do
-				if flatS:find(key, 1, true) then okS = true break end
-			end
-		end
+		-- (v7.12) Ya no se revisan las palabras de Navidad: sus secretos no avisan.
 		H.secretAreaOk[area] = okS
 		H.secretAreaSeen = H.secretAreaSeen or {}
 		if not H.secretAreaSeen[area] then
 			H.secretAreaSeen[area] = true
 			__log(string.format("Zona vista (secretos): \"%s\" -> %s", area,
-				okS and "SÍ avisa" or "NO avisa (no está en C.SECRET_AREAS ni es de Navidad)"))
+				okS and "SÍ avisa" or "NO avisa (no está en C.SECRET_AREAS)"))
 		end
 		return okS
 	end
@@ -1422,6 +1420,8 @@ local function buildRelayEgg(e)
 		rarity = e.rarity.name,
 		value = "$" .. e.money .. "/s",
 		valueRaw = e.moneyRaw,
+		baseValue = "$" .. formatMoney(e.baseMoneyRaw or e.moneyRaw) .. "/s",   -- (v7.12) valor base, sin mutaciones
+		baseValueRaw = e.baseMoneyRaw or e.moneyRaw,
 		scale = string.format("x%.2f", e.scale),
 		area = tostring(e.area),
 		mutations = table.concat(e.mutList, ", "),
