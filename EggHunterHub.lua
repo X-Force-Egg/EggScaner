@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.18"
+local SELF_VERSION = "7.19"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -222,11 +222,16 @@ C.HOP_JITTER = 1.5
 C.SCAN_TIMEOUT = 25
 -- (v7.13) PRIORIDAD 1-3 JUGADORES. Antes era 2-5 preferido y hasta 7 aceptado.
 -- Menos gente = menos competencia por los huevos raros y menos carga del servidor al escanear.
-C.MIN_PLAYERS = 1              -- mínimo real: nunca se salta a un servidor con menos jugadores que esto (0 = vacío/muriendo)
-C.PREFER_MIN_PLAYERS = 1       -- primero se intentan servidores con al menos tantos jugadores
+-- (v7.19) SOLO 2-3 JUGADORES (pedido de Daniel): los de 1 daban problemas. Los numeros son los jugadores que
+-- ya hay ANTES de entrar el bot (como los da la lista de Roblox): en el radar se ven como 3-4, porque cuenta al bot.
+C.MIN_PLAYERS = 2              -- v7.19: 1 -> 2 · mínimo real: nunca se salta a un servidor con menos jugadores que esto (0 = vacío/muriendo)
+C.PREFER_MIN_PLAYERS = 2       -- v7.19: 1 -> 2 · primero se intentan servidores con al menos tantos jugadores
 C.MAX_PLAYERS_PREF = 3         -- v7.13: 5 -> 3 · la banda buena es 1-3 (es lo que de verdad manda: los
                                -- NIVELES de pickServer prueban primero 1-2, luego 1-3, y solo despues el resto)
-C.MAX_PLAYERS_HARD = 7         -- v7.15: vuelve a 7. En la v7.13 lo baje a 4 y fue un error mio: el tope duro
+C.MAX_PLAYERS_HARD = 3         -- v7.19: 7 -> 3 · solo 2-3, sin servidores mas llenos de respaldo. Si no quedan
+                               -- libres, el bot espera (C.WAIT_WHEN_ALL_TAKEN) en vez de meterse en uno ocupado.
+                               -- Si espera demasiado, sube esto a 4 o 5 (solo se usan cuando no hay de 2-3).
+                               -- Nota vieja: v7.15: vuelve a 7. En la v7.13 lo baje a 4 y fue un error mio: el tope duro
                                -- no "prioriza", RECORTA la lista entera. Con decenas de bots pidiendo a la vez,
                                -- el monton de candidatos se quedaba en nada, varios bots elegian el mismo
                                -- servidor chico y el segundo en llegar se comia un "Error 772: servidor lleno".
@@ -278,7 +283,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.18"
+C.VERSION = "7.19"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -2111,6 +2116,8 @@ local function fetchServersFromWorker()
 	-- Antes se ignoraba: una lista de 28 s se trataba como recien hecha y valia otros 20 s, asi que el bot
 	-- saltaba a servidores de una foto de casi un minuto atras. De ahi los "ese servidor ya no esta".
 	H.listAge = math.max(0, tonumber(data.age) or 0)
+	-- (v7.19) el Worker contestó bien pero no queda NINGÚN servidor de mi rango: también es "espera"
+	if C.WORKER_PICK > 0 and #list == 0 then H.allTakenAt = os.clock() end
 	if not warnedWorkerList then
 		warnedWorkerList = true
 		print(string.format("[EggHunter] Lista de servidores vía Worker (%d libres de %s)", #list, tostring(data.total)))
@@ -2277,7 +2284,7 @@ local function pickServer()
 	if C.WAIT_WHEN_ALL_TAKEN and workerPicksOn() and H.allTakenAt and os.clock() - H.allTakenAt < 15
 		and (H.takenWaits or 0) < C.ALL_TAKEN_MAX_WAITS then
 		H.takenWaits = (H.takenWaits or 0) + 1
-		return nil, "Todos los servidores libres ya tienen bot", "wait"
+		return nil, string.format("Sin servidores libres de %d-%d jugadores", C.MIN_PLAYERS, C.MAX_PLAYERS_HARD), "wait"
 	end
 
 	if #serverCache == 0 then
