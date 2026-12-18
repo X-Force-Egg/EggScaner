@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.13"
+local SELF_VERSION = "7.17"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -224,20 +224,40 @@ C.SCAN_TIMEOUT = 25
 -- Menos gente = menos competencia por los huevos raros y menos carga del servidor al escanear.
 C.MIN_PLAYERS = 1              -- mínimo real: nunca se salta a un servidor con menos jugadores que esto (0 = vacío/muriendo)
 C.PREFER_MIN_PLAYERS = 1       -- primero se intentan servidores con al menos tantos jugadores
-C.MAX_PLAYERS_PREF = 3         -- v7.13: 5 -> 3 · la banda buena es 1-3
-C.MAX_PLAYERS_HARD = 4         -- v7.13: 7 -> 4 · si no hay ninguno de 1-3, como mucho se acepta uno de 4
+C.MAX_PLAYERS_PREF = 3         -- v7.13: 5 -> 3 · la banda buena es 1-3 (es lo que de verdad manda: los
+                               -- NIVELES de pickServer prueban primero 1-2, luego 1-3, y solo despues el resto)
+C.MAX_PLAYERS_HARD = 7         -- v7.15: vuelve a 7. En la v7.13 lo baje a 4 y fue un error mio: el tope duro
+                               -- no "prioriza", RECORTA la lista entera. Con decenas de bots pidiendo a la vez,
+                               -- el monton de candidatos se quedaba en nada, varios bots elegian el mismo
+                               -- servidor chico y el segundo en llegar se comia un "Error 772: servidor lleno".
+                               -- La prioridad 1-3 la dan MAX_PLAYERS_PREF y los niveles; esto solo es el limite
+                               -- de lo que se acepta cuando no queda nada mejor.
 C.HOP_PAGES = 2
-C.LIST_MAX_AGE = 20
+C.LIST_MAX_AGE = 20            -- (v7.14) se cuenta desde que ROBLOX dio la lista, no desde que me llego
 C.CACHE_SECONDS = 30            -- una lista vieja trae servidores ya muertos
 C.PICK_FAILS_BEFORE_RANDOM = 5
-C.MIN_FREE_SLOTS = 1
+C.MIN_FREE_SLOTS = 2           -- v7.15: 1 -> 2 · un hueco solo se lo puede llevar otro bot (o un jugador) en
+                               -- el segundo que tardo en teletransportarme: con 2 de margen gano casi siempre
 C.VISITED_TTL = 1800
 C.VISITED_MAX = 150            -- v7.13: tope de servidores recordados. El estado se graba como JSON en cada
                                -- salto; sin tope la lista crecia a cientos y cada guardado costaba cada vez mas.
 C.HOP_RETRY_SECONDS = 6
 C.MIN_TELEPORT_GAP = 8
+-- (v7.14) ARREGLO GORDO: MIN_TELEPORT_GAP tambien frenaba los REINTENTOS. Si el servidor elegido ya no
+-- existia (GameNotFound / GameEnded / GameFull), el manejador decia "reintento en 1s"... y hopServer
+-- se comia 7 s mas del hueco anti-Flooded, porque lastTeleportAt se marca ANTES de teletransportar.
+-- Un teleport que nunca llego a empezar casi no cuenta para el "Flooded", asi que basta un hueco corto.
+C.FAILED_TELEPORT_GAP = 2.5    -- hueco minimo cuando el teleport anterior FALLO (0 = sin hueco)
 C.TELEPORT_WAIT = 45
 C.BAD_SERVER_TTL = 900
+-- (v7.14) Un "GameFull" o "GameEnded" es de ESE momento, no para siempre. Castigarlo 15 min vaciaba
+-- la lista buena (mas aun ahora que la banda es 1-4 jugadores) y obligaba a saltos al azar.
+C.BAD_SOFT_TTL = 120           -- v7.17: SUELO del castigo para fallos pasajeros (lleno, cerrandose, no
+                               -- encontrado). Lo normal es que dure hasta la renovacion: ver H.softBadTtl().
+-- (v7.16, Worker v11.23) Avisar al Worker de un servidor que fallo: lo esconde de TODOS los bots un rato
+-- y suelta su reserva. Asi el "error 772" lo paga uno solo y no los cincuenta en fila.
+C.REPORT_DEAD = true
+C.RELEASE_STALE_PICKS = true   -- devolver al Worker las reservas que se me pasaron de viejas
 C.HOP_MODE = "list"
 C.FAILS_BEFORE_RANDOM = 3
 C.SAVE_FILE = "EggHunterHub_state_" .. BOT_ID .. ".json"       -- un archivo por cuenta
@@ -258,7 +278,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.13"
+C.VERSION = "7.17"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -1406,6 +1426,24 @@ local function post(url, payload)
 	return success, code, tostring(res.Body or "")
 end
 
+-- (v7.16) Avisos cortos al Worker sobre servidores: se mandan en segundo plano y si fallan da igual
+-- (son una ayuda para los demas bots, no algo que este bot necesite para seguir).
+--   H.tellWorker("/api/servers/failed", id) -> "este servidor no sirve para nadie" (lleno, cerrado...)
+--   H.tellWorker("/api/claim/release", id)  -> "ya no quiero mi reserva, que la use otro"
+H.told = {}
+function H.tellWorker(route, serverId, ttl)
+	if not C.RELAY_CONFIGURED or not httpRequest then return end
+	if type(serverId) ~= "string" or serverId == "" then return end
+	-- un aviso por servidor y por ruta: si el mismo salto falla dos veces no se avisa dos veces
+	local once = route .. "|" .. serverId
+	if H.told[once] then return end
+	H.told[once] = true
+	task.spawn(function()
+		pcall(post, C.RELAY_URL .. route,
+			{ key = C.RELAY_KEY, botId = BOT_ID, serverId = serverId, ttl = ttl })
+	end)
+end
+
 -- Links para entrar a ESTE servidor exacto.
 local function buildJoinLinks()
 	local jobId = game.JobId
@@ -1749,11 +1787,25 @@ local hopStage, hopStartedAt = "idle", 0 -- "pick" = buscando servidor, "telepor
 
 -- Marca un servidor como malo y lo recuerda en el archivo de estado: el script se reinicia en cada
 -- salto y sin esto olvidaría los servidores que ya fallaron.
-function H.markBad(id)
+-- (v7.17) Cuanto debe durar el castigo de un servidor "lleno" o "muerto": HASTA QUE RENUEVEN LOS HUEVOS.
+-- Antes eran 120 s fijos y el servidor volvia a la lista a media ventana para que otro bot (o yo mismo)
+-- se estrellara otra vez. Durante el ciclo no tiene ningun sentido volver: sus huevos no cambian hasta la
+-- renovacion, y si estaba lleno es porque ya hay otro bot dentro mirandolos. En el ciclo siguiente vuelve solo.
+function H.softBadTtl()
+	local okP, phase = pcall(cyclePhase)
+	if not okP or not phase then return C.BAD_SOFT_TTL end   -- sin reloj del ciclo: el suelo de siempre
+	return math.clamp(math.ceil(C.CYCLE_SECONDS - phase) + 5, C.BAD_SOFT_TTL, C.BAD_SERVER_TTL)
+end
+
+-- ttl = cuantos segundos debe durar el castigo (por defecto, C.BAD_SERVER_TTL).
+-- Truco a proposito: en vez de guardar el ttl aparte, se guarda la marca de tiempo ENVEJECIDA, asi
+-- isBad() y los archivos de estado viejos siguen funcionando igual sin cambiar el formato.
+function H.markBad(id, ttl)
 	if not id then return end
-	badServers[id] = os.clock()
+	local back = (ttl and ttl < C.BAD_SERVER_TTL) and (C.BAD_SERVER_TTL - ttl) or 0
+	badServers[id] = os.clock() - back
 	state.bad = state.bad or {}
-	state.bad[id] = os.time()
+	state.bad[id] = os.time() - back
 	saveState()
 end
 
@@ -1905,8 +1957,15 @@ local sortFlip = false
 local pickFails = 0
 
 local function setCache(list)
-	serverCache, cacheAt = list, os.clock()
-	state.serverList, state.serverListAt = list, os.time()
+	-- (v7.14) la lista nace con la edad que ya traia del Worker: si llega con 25 s encima y LIST_MAX_AGE
+	-- es 20, se da por vieja enseguida y se pide otra, en vez de usarla 20 s mas.
+	local age = math.max(0, tonumber(H.listAge) or 0)
+	-- Suelo: a la lista siempre le quedan al menos 5 s de vida. Si no, una lista del Worker que llega
+	-- con 25 s encima nacia vencida y el bot pediria otra en cada salto (gasto de mas, sin ganar nada).
+	if C.LIST_MAX_AGE > 5 then age = math.min(age, C.LIST_MAX_AGE - 5) end
+	H.listAge = nil
+	serverCache, cacheAt = list, os.clock() - age
+	state.serverList, state.serverListAt = list, os.time() - age
 	saveState()
 end
 
@@ -2017,6 +2076,10 @@ local function fetchServersFromWorker()
 		end
 		state.picks = #picks > 0 and picks or nil
 	end
+	-- (v7.14) ARREGLO: el Worker reparte una lista GUARDADA y dice en "age" cuantos segundos lleva pedida.
+	-- Antes se ignoraba: una lista de 28 s se trataba como recien hecha y valia otros 20 s, asi que el bot
+	-- saltaba a servidores de una foto de casi un minuto atras. De ahi los "ese servidor ya no esta".
+	H.listAge = math.max(0, tonumber(data.age) or 0)
 	if not warnedWorkerList then
 		warnedWorkerList = true
 		print(string.format("[EggHunter] Lista de servidores vía Worker (%d libres de %s)", #list, tostring(data.total)))
@@ -2034,6 +2097,7 @@ local function fetchServers()
 		-- el Worker no pudo: se intenta directo con Roblox (otra IP, otro límite)
 	end
 
+	H.listAge = nil   -- (v7.14) lista directa de Roblox: recien hecha, edad 0
 	local list, cursor, good = {}, nil, 0
 	for _ = 1, C.HOP_PAGES do
 		local url = string.format(
@@ -2110,9 +2174,14 @@ function H.takePick(peek)
 	local now = os.time()
 	while #list > 0 do
 		local p = list[1]
-		local okP = type(p) == "table" and type(p.id) == "string" and p.id ~= game.JobId
-			and now - (tonumber(p.at) or 0) <= C.PICK_MAX_AGE and not isBad(p.id)
+		local fresh = type(p) == "table" and type(p.id) == "string" and p.id ~= game.JobId
+		local okP = fresh and now - (tonumber(p.at) or 0) <= C.PICK_MAX_AGE and not isBad(p.id)
 		if okP and peek then return p end
+		-- (v7.16) una reserva que se me paso de vieja la tenia apartada para nadie hasta el fin del ciclo:
+		-- se la devuelvo al Worker para que otro bot pueda usar ese servidor.
+		if not okP and fresh and not peek and C.RELEASE_STALE_PICKS then
+			H.tellWorker("/api/claim/release", p.id)
+		end
 		table.remove(list, 1)
 		if okP then
 			for i, s in ipairs(serverCache) do
@@ -2278,7 +2347,10 @@ local function doHop(myToken)
 		if UI.alive() and hopping and hopToken == myToken then
 			hopping = false
 			-- 45 s y no entró: ese servidor no responde, se marca malo
-			if currentTarget then H.markBad(currentTarget) end
+			if currentTarget then
+				H.markBad(currentTarget)
+				if C.REPORT_DEAD then H.tellWorker("/api/servers/failed", currentTarget) end
+			end
 			hopRetryAt = os.clock() + C.HOP_RETRY_SECONDS
 			if not state.autoHop then setHop("El servidor no respondió: toca SALTAR otra vez", THEME.Warn) end
 		end
@@ -2292,7 +2364,9 @@ local function hopServer()
 		return
 	end
 
-	local gap = C.MIN_TELEPORT_GAP - (os.clock() - lastTeleportAt)
+	-- (v7.14) tras un fallo basta el hueco corto: el servidor muerto se cambia por el de repuesto al momento
+	local minGap = fastRetry and C.FAILED_TELEPORT_GAP or C.MIN_TELEPORT_GAP
+	local gap = minGap - (os.clock() - lastTeleportAt)
 	if gap > 0 then
 		hopRetryAt = os.clock() + gap
 		return
@@ -2337,7 +2411,13 @@ table.insert(connections, TeleportService.TeleportInitFailed:Connect(function(pl
 	end
 
 	-- Flooded no es culpa del servidor (fui yo saltando muy rápido): ese no se marca como malo
-	if currentTarget and result ~= Enum.TeleportResult.Flooded then H.markBad(currentTarget) end
+	-- (v7.14) lleno / cerrandose / no encontrado = castigo corto; un error raro de verdad = castigo largo
+	if currentTarget and result ~= Enum.TeleportResult.Flooded then
+		H.markBad(currentTarget, SOFT_FAILS[result] and H.softBadTtl() or nil)
+		-- (v7.16) que los demas bots no se estrellen contra el mismo
+		-- (v7.17) sin ttl: el Worker lo esconde hasta la renovacion, que es quien lleva bien ese reloj
+		if C.REPORT_DEAD then H.tellWorker("/api/servers/failed", currentTarget) end
+	end
 
 	local wait
 	if result == Enum.TeleportResult.Flooded then
@@ -2368,7 +2448,11 @@ table.insert(connections, GuiService.ErrorMessageChanged:Connect(function()
 	-- Si no estaba saltando yo, no es asunto mío
 	if not hopping and os.clock() - lastTeleportAt > C.TELEPORT_WAIT then return end
 
-	if currentTarget then H.markBad(currentTarget) end
+	-- (v7.14) es el respaldo de los MISMOS fallos (768-775: lleno, cerrado, no encontrado): castigo corto
+	if currentTarget then
+		H.markBad(currentTarget, H.softBadTtl())
+		if C.REPORT_DEAD then H.tellWorker("/api/servers/failed", currentTarget) end
+	end
 	teleportFails += 1
 	fastRetry = true
 	local wait = math.min(1 + 2 * teleportFails, 15)
