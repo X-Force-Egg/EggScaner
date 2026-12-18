@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.20"
+local SELF_VERSION = "7.21"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -222,13 +222,15 @@ C.HOP_JITTER = 1.5
 C.SCAN_TIMEOUT = 25
 -- (v7.13) PRIORIDAD 1-3 JUGADORES. Antes era 2-5 preferido y hasta 7 aceptado.
 -- Menos gente = menos competencia por los huevos raros y menos carga del servidor al escanear.
+-- (v7.21) VUELVE A 1-3 JUGADORES (pedido de Daniel): con 2-3 fallaba mucho. Mismo conteo: personas que ya
+-- hay ANTES de entrar el bot. Primero se prueban los de 1-2 y luego los de 3.
 -- (v7.19) SOLO 2-3 JUGADORES (pedido de Daniel): los de 1 daban problemas. Los numeros son los jugadores que
 -- ya hay ANTES de entrar el bot (como los da la lista de Roblox): en el radar se ven como 3-4, porque cuenta al bot.
-C.MIN_PLAYERS = 2              -- v7.19: 1 -> 2 · mínimo real: nunca se salta a un servidor con menos jugadores que esto (0 = vacío/muriendo)
-C.PREFER_MIN_PLAYERS = 2       -- v7.19: 1 -> 2 · primero se intentan servidores con al menos tantos jugadores
+C.MIN_PLAYERS = 1              -- v7.21: 2 -> 1 · v7.19: 1 -> 2 · mínimo real: nunca se salta a un servidor con menos jugadores que esto (0 = vacío/muriendo)
+C.PREFER_MIN_PLAYERS = 1       -- v7.21: 2 -> 1 · v7.19: 1 -> 2 · primero se intentan servidores con al menos tantos jugadores
 C.MAX_PLAYERS_PREF = 3         -- v7.13: 5 -> 3 · la banda buena es 1-3 (es lo que de verdad manda: los
                                -- NIVELES de pickServer prueban primero 1-2, luego 1-3, y solo despues el resto)
-C.MAX_PLAYERS_HARD = 3         -- v7.19: 7 -> 3 · solo 2-3, sin servidores mas llenos de respaldo. Si no quedan
+C.MAX_PLAYERS_HARD = 3         -- v7.21: sigue en 3 (rango 1-3) · v7.19: 7 -> 3 · solo 2-3, sin servidores mas llenos de respaldo. Si no quedan
                                -- libres, el bot espera (C.WAIT_WHEN_ALL_TAKEN) en vez de meterse en uno ocupado.
                                -- Si espera demasiado, sube esto a 4 o 5 (solo se usan cuando no hay de 2-3).
                                -- Nota vieja: v7.15: vuelve a 7. En la v7.13 lo baje a 4 y fue un error mio: el tope duro
@@ -283,7 +285,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.20"
+C.VERSION = "7.21"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
