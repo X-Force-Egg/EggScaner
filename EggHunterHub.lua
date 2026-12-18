@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.17"
+local SELF_VERSION = "7.18"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -278,13 +278,29 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.17"
+C.VERSION = "7.18"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
 -- revisa el mismo servidor. Uso una elección ahora y guardo la otra para el siguiente salto (1 consulta cada 2 saltos).
 C.WORKER_PICK = 2              -- 0 = elegir siempre aquí, como antes
-C.PICK_MAX_AGE = 60            -- una elección guardada más vieja que esto ya no se usa (el servidor pudo llenarse)
+C.PICK_MAX_AGE = 35            -- v7.18: 60 -> 35 · una elección guardada más vieja que esto ya no se usa (el servidor
+                               -- pudo llenarse: su número de jugadores ya venía de una lista de hasta 20 s)
+-- (v7.18) CADA SALTO CON RESERVA. Antes, mientras la lista local estaba fresca (20 s), el bot elegía solo de su
+-- copia SIN reservar: otro bot podía recibir ese mismo servidor y llegaban dos (más gente y "error 772").
+-- Ahora, si no me queda una elección reservada, le pido otra al Worker (no le cuesta consulta a Roblox).
+C.WORKER_EVERY_HOP = true
+C.WORKER_MIN_GAP = 3           -- segundos mínimos entre dos de esas consultas extra
+-- (v7.18) Si el Worker ya no tiene NINGÚN servidor libre (todos reservados por otros bots este ciclo), antes
+-- el bot saltaba igual a uno ya reservado: servidor ya revisado, con otro bot dentro, más lleno y con
+-- "error 772". Ahora se queda quieto y vuelve a preguntar en unos segundos (las listas nuevas traen libres).
+C.WAIT_WHEN_ALL_TAKEN = true
+C.ALL_TAKEN_WAIT = 10          -- segundos entre preguntas mientras no hay libres
+C.ALL_TAKEN_MAX_WAITS = 12     -- tope (~2 min): después salta como antes, para no quedarse pegado nunca
+-- (v7.18) Al descansar el bot se queda en su servidor y lo vuelve a revisar cuando renuevan los huevos.
+-- Antes ese servidor salía en la lista como "1-2 jugadores" (el bot cuenta) y el Worker mandaba ahí a otro
+-- bot. Ahora el bot lo reserva para el ciclo que viene justo antes de la renovación.
+C.CLAIM_HERE_ON_REST = true
 C.HEARTBEAT = true             -- avisar al Worker "sigo vivo" (panel de bots + alertas)
 C.HEARTBEAT_SECONDS = 150      -- el Worker puede cambiarlo; esto es solo el valor inicial (v6.8: 60 -> 150, el Worker da por caído a los 10 min)
 
@@ -1444,6 +1460,18 @@ function H.tellWorker(route, serverId, ttl)
 	end)
 end
 
+-- (v7.18) Reserva el servidor donde estoy hasta el fin del ciclo que viene (una vez por descanso).
+function H.claimHere(remain)
+	if not C.RELAY_CONFIGURED or not httpRequest then return end
+	if H.hereClaimAt and os.clock() - H.hereClaimAt < 120 then return end
+	H.hereClaimAt = os.clock()
+	local ttl = math.floor((tonumber(remain) or 0) + C.CYCLE_SECONDS + 5)
+	task.spawn(function()
+		pcall(post, C.RELAY_URL .. "/api/claim",
+			{ key = C.RELAY_KEY, botId = BOT_ID, serverId = game.JobId, ttl = ttl })
+	end)
+end
+
 -- Links para entrar a ESTE servidor exacto.
 local function buildJoinLinks()
 	local jobId = game.JobId
@@ -1953,7 +1981,6 @@ local serverCache, cacheAt = {}, 0
 local rateLimitHits = 0
 local fetchBlockedUntil = 0
 local fetching = false
-local sortFlip = false
 local pickFails = 0
 
 local function setCache(list)
@@ -1996,6 +2023,8 @@ end
 local workerListOn = true
 local warnedWorkerList = false
 local function fetchServersFromWorker()
+	H.lastWorkerAsk = os.clock()
+	H.allTakenAt = nil
 	-- (v6.3) Para que el Worker elija como yo: mis visitados más recientes y los que me dieron error
 	local visited, bad = {}, {}
 	if C.WORKER_PICK > 0 then
@@ -2022,7 +2051,7 @@ local function fetchServersFromWorker()
 			key = C.RELAY_KEY,
 			botId = BOT_ID,
 			placeId = tostring(game.PlaceId),
-			sort = sortFlip and "Desc" or "Asc",
+			sort = "Asc",   -- (v7.18) siempre de menos a más jugadores
 			maxPlaying = C.MAX_PLAYERS_HARD,
 			pick = C.WORKER_PICK,
 			jobId = game.JobId,
@@ -2075,6 +2104,8 @@ local function fetchServersFromWorker()
 			end
 		end
 		state.picks = #picks > 0 and picks or nil
+		-- (v7.18) pedí elecciones y no me dio ninguna: ya no queda servidor libre para mí este ciclo
+		if C.WORKER_PICK > 0 and #picks == 0 then H.allTakenAt = os.clock() else H.allTakenAt = nil end
 	end
 	-- (v7.14) ARREGLO: el Worker reparte una lista GUARDADA y dice en "age" cuantos segundos lleva pedida.
 	-- Antes se ignoraba: una lista de 28 s se trataba como recien hecha y valia otros 20 s, asi que el bot
@@ -2087,11 +2118,17 @@ local function fetchServersFromWorker()
 	return list
 end
 
-local function fetchServers()
+local function workerPicksOn()
+	return C.WORKER_SERVERS and workerListOn and C.RELAY_CONFIGURED and httpRequest and C.WORKER_PICK > 0
+end
+
+-- workerOnly = true (v7.18): consulta extra solo para pedir reserva; si el Worker falla NO se va a Roblox
+-- directo (eso sí gasta del límite de Roblox) y se sigue con la lista que ya había.
+local function fetchServers(workerOnly)
 	if C.WORKER_SERVERS and workerListOn and C.RELAY_CONFIGURED and httpRequest then
 		local wlist, werr, wretry = fetchServersFromWorker()
 		if wlist then return wlist end
-		if werr ~= "off" and not C.WORKER_FALLBACK then
+		if workerOnly or (werr ~= "off" and not C.WORKER_FALLBACK) then
 			return {}, werr, wretry
 		end
 		-- el Worker no pudo: se intenta directo con Roblox (otra IP, otro límite)
@@ -2102,7 +2139,7 @@ local function fetchServers()
 	for _ = 1, C.HOP_PAGES do
 		local url = string.format(
 			"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=%s&excludeFullGames=true&limit=100",
-			game.PlaceId, sortFlip and "Desc" or "Asc"
+			game.PlaceId, "Asc"
 		)
 		if cursor then url = url .. "&cursor=" .. HttpService:UrlEncode(cursor) end
 
@@ -2134,18 +2171,28 @@ local function fetchServers()
 	return list
 end
 
-local function refreshList()
+local function refreshList(force)
 	if fetching or not httpRequest then return end
 	if os.clock() < fetchBlockedUntil then return end
-	if #serverCache > 0 and os.clock() - cacheAt < C.LIST_MAX_AGE then return end
+	-- (v7.18) force = pedir reserva al Worker aunque la lista siga fresca
+	if force then
+		if not workerPicksOn() then
+			force = false
+		elseif os.clock() - (H.lastWorkerAsk or -1e9) < C.WORKER_MIN_GAP then
+			return
+		end
+	end
+	if not force and #serverCache > 0 and os.clock() - cacheAt < C.LIST_MAX_AGE then return end
 
 	fetching = true
-	local okRun, list, err, retryAfter = pcall(fetchServers)
+	local okRun, list, err, retryAfter = pcall(fetchServers, force)
 	fetching = false
 	if not okRun then
 		warn("[EggHunter] error al pedir servidores:", list)
 		return
 	end
+	-- una consulta extra que falló no toca la lista ni frena nada: sigo con la que tenía
+	if force and #list == 0 and err ~= "limit" then return end
 
 	if err == "limit" then
 		H.listErr = nil
@@ -2189,7 +2236,7 @@ function H.takePick(peek)
 			end
 			if #list == 0 then state.picks = nil end
 			saveState()
-			return { id = p.id, playing = tonumber(p.playing) or 0, maxPlayers = tonumber(p.maxPlayers) or 0 }
+			return { id = p.id, playing = tonumber(p.playing) or 0, maxPlayers = tonumber(p.maxPlayers) or 0, reserved = true }
 		end
 	end
 	state.picks = nil
@@ -2221,9 +2268,17 @@ local function pickServer()
 	local reserved = H.takePick()
 	if reserved then return reserved end
 
-	refreshList()
+	refreshList(C.WORKER_EVERY_HOP)
 	reserved = H.takePick()
 	if reserved then return reserved end
+
+	-- (v7.18) el Worker dice que no queda ningún servidor libre: espero en vez de meterme en uno ya
+	-- reservado por otro bot (ya revisado este ciclo, con otro bot dentro y con riesgo de "lleno")
+	if C.WAIT_WHEN_ALL_TAKEN and workerPicksOn() and H.allTakenAt and os.clock() - H.allTakenAt < 15
+		and (H.takenWaits or 0) < C.ALL_TAKEN_MAX_WAITS then
+		H.takenWaits = (H.takenWaits or 0) + 1
+		return nil, "Todos los servidores libres ya tienen bot", "wait"
+	end
 
 	if #serverCache == 0 then
 		if os.clock() < fetchBlockedUntil then
@@ -2257,7 +2312,8 @@ local function pickServer()
 	if #ordered == 0 then
 		serverCache = {}
 		state.serverList = nil
-		sortFlip = not sortFlip
+		-- (v7.18) ya no se cambia a orden "Desc": eso trae los servidores MAS llenos, justo lo contrario de
+		-- lo que se busca. Se pide otra lista en el mismo orden (de menos a más jugadores).
 		return nil, "Sin servidores de " .. C.MIN_PLAYERS .. "-" .. C.MAX_PLAYERS_HARD .. " jugadores, pido otra lista"
 	end
 
@@ -2279,8 +2335,8 @@ local function doHop(myToken)
 
 	if not useRandom then
 		setHop("Buscando servidor...", THEME.Cyan)
-		local err
-		server, err = pickServer()
+		local err, kind
+		server, err, kind = pickServer()
 
 		-- Si el vigilante reinició este salto mientras esperaba, salgo
 		if hopToken ~= myToken then return end
@@ -2292,8 +2348,15 @@ local function doHop(myToken)
 			setHop("Varios errores de teleport: salto aleatorio", THEME.Warn)
 		elseif server then
 			pickFails = 0
+			H.takenWaits = 0
 			state.visited[server.id] = os.time()
 			saveState()
+		elseif kind == "wait" then
+			-- (v7.18) no es un fallo: no cuenta para el salto aleatorio
+			setHop(string.format("%s • espero %ds", tostring(err), C.ALL_TAKEN_WAIT), THEME.Muted)
+			hopRetryAt = os.clock() + C.ALL_TAKEN_WAIT
+			hopping = false
+			return
 		else
 			pickFails += 1
 			if pickFails >= C.PICK_FAILS_BEFORE_RANDOM or teleportFails >= C.FAILS_BEFORE_RANDOM then
@@ -2326,7 +2389,8 @@ local function doHop(myToken)
 			TeleportService:Teleport(game.PlaceId, LocalPlayer)
 		end)
 	else
-		setHop(string.format("Saltando (%d/%d jugadores)...", server.playing or 0, server.maxPlayers or 0), THEME.Green)
+		setHop(string.format("Saltando (%d/%d jugadores%s)...", server.playing or 0, server.maxPlayers or 0,
+			server.reserved and ", reservado" or ""), THEME.Green)
 		ok, perr = pcall(function()
 			TeleportService:TeleportToPlaceInstance(game.PlaceId, server.id, LocalPlayer)
 		end)
@@ -2615,6 +2679,8 @@ local function huntTick()
 		restMode = remain > C.REST_WAKE_BEFORE
 		-- Justo antes de despertar pide la lista (el Worker la reparte desde su caché compartida)
 		if remain <= C.REST_PREFETCH_BEFORE then prefetchList() end
+		-- (v7.18) me quedo aquí para la renovación: lo reservo para que el Worker no mande a otro bot
+		if C.CLAIM_HERE_ON_REST and remain <= C.REST_PREFETCH_BEFORE + 10 then H.claimHere(remain) end
 		-- El contador solo cambia cada REST_UI_STEP segundos: menos trabajo para la UI
 		local shown = math.ceil(remain / C.REST_UI_STEP) * C.REST_UI_STEP
 		setHop(string.format(foundCycle and "Descansando: nuevos huevos en %ds"
