@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.12"
+local SELF_VERSION = "7.13"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -192,7 +192,8 @@ C.FPS_CAP = 20                 -- límite de FPS en bajo consumo (si tu ejecutor
 C.AVAILABLE_STATES = { Slot = true, Dropped = true }
 C.NOTIFY_UNKNOWN_STATE = true
 C.STALE_CLEAR_SECONDS = 12
-C.REVALIDATE_UNTIL = 10        -- v7.7: 45 -> 10. Todos los huevos salen de golpe al reinicio, así que pasados
+C.REVALIDATE_UNTIL = 8         -- v7.13: 10 -> 8 (los avisos abren en el segundo 6: la ventana de
+                               -- revalidado baja de 4 s a 2 s). v7.7: 45 -> 10. Todos salen de golpe al reinicio, así que pasados
                                -- 10 s del ciclo ya no hay nada que revalidar: se manda lo que se acaba de ver,
                                -- sin esperar 1.2 s ni repetir el escaneo. Como los avisos no se abren hasta el
                                -- segundo 6, en la práctica solo se revalida entre el 6 y el 10.
@@ -211,24 +212,28 @@ C.NOTIFY_HOP_GRACE = 6
 -- Espera a que el servidor se llene tras una renovación
 C.EXPECTED_EGGS = 70
 C.FILL_RATIO = 0.85
-C.FILL_WAIT_MAX = 30   -- debe ser bastante menor que SEARCH_WINDOW
-C.FILL_STABLE_SECONDS = 8
+C.FILL_WAIT_MAX = 18   -- v7.13: 30 -> 18 · debe ser bastante menor que SEARCH_WINDOW
+C.FILL_STABLE_SECONDS = 4  -- v7.13: 8 -> 4 · gracia tras la renovacion ANTES de dar por llena la sala
 
 -- Salto de servidor (Optimizado Multi-Bot)
 C.SCRIPT_URL = "https://raw.githubusercontent.com/X-Force-Egg/EggScaner/main/EggHunterHub.lua"
 C.HOP_DELAY_SECONDS = 2        -- v7.6: 4 -> 2 (el aviso ya sale al momento, no hay que esperarle)
 C.HOP_JITTER = 1.5
 C.SCAN_TIMEOUT = 25
+-- (v7.13) PRIORIDAD 1-3 JUGADORES. Antes era 2-5 preferido y hasta 7 aceptado.
+-- Menos gente = menos competencia por los huevos raros y menos carga del servidor al escanear.
 C.MIN_PLAYERS = 1              -- mínimo real: nunca se salta a un servidor con menos jugadores que esto (0 = vacío/muriendo)
-C.PREFER_MIN_PLAYERS = 2       -- primero se intentan servidores con al menos tantos jugadores
-C.MAX_PLAYERS_PREF = 5
-C.MAX_PLAYERS_HARD = 7
+C.PREFER_MIN_PLAYERS = 1       -- primero se intentan servidores con al menos tantos jugadores
+C.MAX_PLAYERS_PREF = 3         -- v7.13: 5 -> 3 · la banda buena es 1-3
+C.MAX_PLAYERS_HARD = 4         -- v7.13: 7 -> 4 · si no hay ninguno de 1-3, como mucho se acepta uno de 4
 C.HOP_PAGES = 2
 C.LIST_MAX_AGE = 20
 C.CACHE_SECONDS = 30            -- una lista vieja trae servidores ya muertos
 C.PICK_FAILS_BEFORE_RANDOM = 5
 C.MIN_FREE_SLOTS = 1
 C.VISITED_TTL = 1800
+C.VISITED_MAX = 150            -- v7.13: tope de servidores recordados. El estado se graba como JSON en cada
+                               -- salto; sin tope la lista crecia a cientos y cada guardado costaba cada vez mas.
 C.HOP_RETRY_SECONDS = 6
 C.MIN_TELEPORT_GAP = 8
 C.TELEPORT_WAIT = 45
@@ -250,10 +255,10 @@ C.DRY_MIN_EGGS = 10
 C.DRY_LOAD_GRACE = 8           -- v7.5: 12 -> 8. Es la espera antes de dar por vacío un servidor que no carga
                                -- huevos; bajarla hace que se salga antes de los servidores muertos.
 C.ARRIVAL_FAST_SCANS = 4
-C.ARRIVAL_SCAN_DELAY = 2
+C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.12"
+C.VERSION = "7.13"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -1586,7 +1591,11 @@ local function notifyRadar(list)
 			table.insert(pending, e)
 		else
 			if e.rarity == UNKNOWN_RARITY then unknownNames[e.name] = true end
-			pcall(H.logSkipped, e)   -- (v6.4) deja anotado por qué este no se mandó
+			-- (v7.13) El filtro barato va AQUI: antes se hacia un pcall por cada uno de los ~70 huevos
+			-- en cada escaneo (cada 4 s, las 24 h) solo para que logSkipped saliera por la puerta.
+			if C.NOTIFY_RARITIES[e.rarity.name] and e.moneyRaw >= C.MIN_NOTIFY_VALUE then
+				pcall(H.logSkipped, e)   -- (v6.4) deja anotado por qué este no se mandó
+			end
 		end
 	end
 
@@ -1815,8 +1824,17 @@ local function loadState()
 	state.samples = cycleSamples
 	state.cycleSeconds = C.CYCLE_SECONDS
 	local now = os.time()
+	local nVis = 0
 	for id, t in pairs(state.visited) do
-		if type(t) ~= "number" or now - t > C.VISITED_TTL then state.visited[id] = nil end
+		if type(t) ~= "number" or now - t > C.VISITED_TTL then state.visited[id] = nil else nVis += 1 end
+	end
+	-- (v7.13) Si quedan mas de VISITED_MAX, se tiran los mas viejos: el JSON del estado se escribe en cada
+	-- salto y una lista enorme hacia que cada guardado costara mas (y el telefono se calentara de gratis).
+	if nVis > C.VISITED_MAX then
+		local arr = {}
+		for id, t in pairs(state.visited) do arr[#arr + 1] = { id = id, t = t } end
+		table.sort(arr, function(a, b) return a.t > b.t end)
+		for i = C.VISITED_MAX + 1, #arr do state.visited[arr[i].id] = nil end
 	end
 	for id, t in pairs(state.bad) do
 		if type(t) ~= "number" or now - t > C.BAD_SERVER_TTL then state.bad[id] = nil end
@@ -2119,7 +2137,8 @@ local function prefetchList()
 end
 
 local TIERS = {
-	function(s) return not state.visited[s.id] and (s.playing or 0) >= C.PREFER_MIN_PLAYERS and inRange(s) end,
+	-- (v7.13) nivel 1: los MAS VACIOS de la banda buena (1-2 jugadores), que es donde menos competencia hay
+	function(s) return not state.visited[s.id] and inRange(s) and (s.playing or 0) <= math.max(C.MIN_PLAYERS, C.MAX_PLAYERS_PREF - 1) end,
 	function(s) return not state.visited[s.id] and inRange(s) end,
 	function(s) return not state.visited[s.id] end,
 	function(s) return true end, -- (todos pasan por usable(): ninguno está vacío)
@@ -2386,8 +2405,11 @@ local function fillStatus()
 	if C.EXPECTED_EGGS <= 0 or not scannedOnce then return false end
 	local n = #eggs
 	local phase = cyclePhase()
-	if phase ~= nil and phase < C.FILL_STABLE_SECONDS then return true, n end
+	-- (v7.13) ARREGLO: el "ya estan todos" se mira PRIMERO. Antes la gracia de los primeros segundos
+	-- del ciclo ganaba siempre, asi que aunque la sala ya tuviera los 70 huevos el bot se quedaba
+	-- quieto "Esperando huevos nuevos" y perdia los primeros segundos buenos de cada ciclo.
 	if n >= math.ceil(C.EXPECTED_EGGS * C.FILL_RATIO) then return false end
+	if phase ~= nil and phase < C.FILL_STABLE_SECONDS then return true, n end
 	if phase then
 		-- Después de la renovación espera más tiempo
 		return phase < C.FILL_WAIT_MAX, n
@@ -2812,7 +2834,7 @@ if state.autoHop then
 		or "Salto automático activado: solo salta si hay raro aquí", THEME.Green)
 end
 
-task.delay(0.5, loadEggs)   -- v7.6: 0.8 -> 0.5, se escanea apenas llega
+task.delay(0.25, loadEggs)  -- v7.13: 0.5 -> 0.25, se escanea apenas llega
 -- Pide la lista de servidores apenas llego (si ya hay una fresca en caché no hace nada),
 -- así el primer salto no tiene que esperar a Roblox.
 if state.autoHop then task.delay(1.5, prefetchList) end
