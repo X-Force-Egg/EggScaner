@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.21"
+local SELF_VERSION = "7.22"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -285,7 +285,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.21"
+C.VERSION = "7.22"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -2152,7 +2152,9 @@ local function fetchServers(workerOnly)
 	if C.WORKER_SERVERS and workerListOn and C.RELAY_CONFIGURED and httpRequest then
 		local wlist, werr, wretry = fetchServersFromWorker()
 		if wlist then return wlist end
-		if workerOnly or (werr ~= "off" and not C.WORKER_FALLBACK) then
+		-- (v7.22) si el Worker dice que ROBLOX lo limitó, no pregunto yo directo: todos los bots salen por la
+		-- misma conexión y Roblox también me limitaría (antes eso multiplicaba los "limitó" y "no devolvió").
+		if workerOnly or werr == "limit" or (werr ~= "off" and not C.WORKER_FALLBACK) then
 			return {}, werr, wretry
 		end
 		-- el Worker no pudo: se intenta directo con Roblox (otra IP, otro límite)
@@ -2309,6 +2311,10 @@ local function pickServer()
 			local secs = math.ceil(fetchBlockedUntil - os.clock())
 			if H.listErr then return nil, string.format("No pude pedir servidores (%s) • %ds", H.listErr, secs) end
 			return nil, string.format("Roblox limitó las consultas (%ds)", secs)
+		end
+		-- (v7.22) mensaje más claro: casi siempre es que no queda ningún servidor libre del rango
+		if workerPicksOn() then
+			return nil, string.format("Sin servidores libres de %d-%d jugadores", C.MIN_PLAYERS, C.MAX_PLAYERS_HARD)
 		end
 		return nil, "Roblox no devolvió servidores"
 	end
