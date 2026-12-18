@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.19"
+local SELF_VERSION = "7.20"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -283,13 +283,13 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.19"
+C.VERSION = "7.20"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
 -- revisa el mismo servidor. Uso una elección ahora y guardo la otra para el siguiente salto (1 consulta cada 2 saltos).
 C.WORKER_PICK = 2              -- 0 = elegir siempre aquí, como antes
-C.PICK_MAX_AGE = 35            -- v7.18: 60 -> 35 · una elección guardada más vieja que esto ya no se usa (el servidor
+C.PICK_MAX_AGE = 45            -- v7.20: 35 -> 45 (la reserva pedida antes de la renovacion se usa ~25-40 s despues) · v7.18: 60 -> 35 · una elección guardada más vieja que esto ya no se usa (el servidor
                                -- pudo llenarse: su número de jugadores ya venía de una lista de hasta 20 s)
 -- (v7.18) CADA SALTO CON RESERVA. Antes, mientras la lista local estaba fresca (20 s), el bot elegía solo de su
 -- copia SIN reservar: otro bot podía recibir ese mismo servidor y llegaban dos (más gente y "error 772").
@@ -1477,6 +1477,21 @@ function H.claimHere(remain)
 	end)
 end
 
+-- (v7.20) Lo que se manda al radar, al Worker y a la app ya NO cuenta al bot: "2/7" quiere decir 2 personas
+-- y 7 lugares para personas (al tope tambien se le quita el lugar del bot, asi los huecos libres salen bien).
+-- Para volver a contarlo, pon C.COUNT_BOT = true.
+C.COUNT_BOT = false
+function H.peopleHere()
+	local n = #Players:GetPlayers()
+	if C.COUNT_BOT then return n end
+	return math.max(0, n - 1)
+end
+function H.peopleMax()
+	local m = tonumber(Players.MaxPlayers) or 0
+	if C.COUNT_BOT then return m end
+	return math.max(0, m - 1)
+end
+
 -- Links para entrar a ESTE servidor exacto.
 local function buildJoinLinks()
 	local jobId = game.JobId
@@ -1505,8 +1520,8 @@ local function buildRelayEgg(e)
 		placeId = tostring(game.PlaceId),
 		joinUrl = webLink,
 		deepLink = deepLink,
-		players = #Players:GetPlayers(),
-		maxPlayers = Players.MaxPlayers,
+		players = H.peopleHere(),
+		maxPlayers = H.peopleMax(),
 		cycleEndsAt = phase and math.floor(serverClock() + (C.CYCLE_SECONDS - phase)) or nil,
 		state = e.state or "unknown",
 		version = e.version,
@@ -2858,8 +2873,8 @@ local function sendHeartbeat()
 			name = LocalPlayer.Name,
 			jobId = game.JobId,
 			placeId = tostring(game.PlaceId),
-			players = #Players:GetPlayers(),
-			maxPlayers = Players.MaxPlayers,
+			players = H.peopleHere(),
+			maxPlayers = H.peopleMax(),
 			mode = botMode,
 			label = lastHopText or "",
 			autoHop = state.autoHop == true,
@@ -2954,8 +2969,8 @@ if C.LOCAL_BRIDGE and canFile then
 					name = LocalPlayer.Name,
 					jobId = game.JobId,
 					placeId = tostring(game.PlaceId),
-					players = #Players:GetPlayers(),
-					maxPlayers = Players.MaxPlayers,
+					players = H.peopleHere(),
+					maxPlayers = H.peopleMax(),
 					mode = botMode,
 					label = lastHopText or "",
 					autoHop = state.autoHop == true,
