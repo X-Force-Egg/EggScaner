@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.23"
+local SELF_VERSION = "7.24"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -285,7 +285,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.23"
+C.VERSION = "7.24"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -1482,7 +1482,7 @@ function H.claimHere(remain)
 end
 
 -- (v7.20) Lo que se manda al radar, al Worker y a la app ya NO cuenta al bot: "2/7" quiere decir 2 personas
--- y 7 lugares para personas (al tope tambien se le quita el lugar del bot, asi los huecos libres salen bien).
+-- (sin el bot) en un servidor de 7. (v7.24) El tope ya no se toca: sale el maximo real del servidor (7), no 6.
 -- Para volver a contarlo, pon C.COUNT_BOT = true.
 C.COUNT_BOT = false
 function H.peopleHere()
@@ -1491,9 +1491,7 @@ function H.peopleHere()
 	return math.max(0, n - 1)
 end
 function H.peopleMax()
-	local m = tonumber(Players.MaxPlayers) or 0
-	if C.COUNT_BOT then return m end
-	return math.max(0, m - 1)
+	return tonumber(Players.MaxPlayers) or 0   -- (v7.24) el maximo real, sin restar al bot
 end
 
 -- Links para entrar a ESTE servidor exacto.
