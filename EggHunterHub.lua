@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.22"
+local SELF_VERSION = "7.23"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -285,12 +285,14 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.22"
+C.VERSION = "7.23"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
 -- revisa el mismo servidor. Uso una elección ahora y guardo la otra para el siguiente salto (1 consulta cada 2 saltos).
-C.WORKER_PICK = 2              -- 0 = elegir siempre aquí, como antes
+C.WORKER_PICK = 1              -- v7.23: 2 -> 1 · una elección fresca en cada salto (la guardada para el salto
+                               -- siguiente ya traía un conteo viejo y era la que más "servidor lleno" daba).
+                               -- 0 = elegir siempre aquí, como antes
 C.PICK_MAX_AGE = 45            -- v7.20: 35 -> 45 (la reserva pedida antes de la renovacion se usa ~25-40 s despues) · v7.18: 60 -> 35 · una elección guardada más vieja que esto ya no se usa (el servidor
                                -- pudo llenarse: su número de jugadores ya venía de una lista de hasta 20 s)
 -- (v7.18) CADA SALTO CON RESERVA. Antes, mientras la lista local estaba fresca (20 s), el bot elegía solo de su
@@ -2279,8 +2281,8 @@ local function prefetchList()
 end
 
 local TIERS = {
-	-- (v7.13) nivel 1: los MAS VACIOS de la banda buena (1-2 jugadores), que es donde menos competencia hay
-	function(s) return not state.visited[s.id] and inRange(s) and (s.playing or 0) <= math.max(C.MIN_PLAYERS, C.MAX_PLAYERS_PREF - 1) end,
+	-- (v7.23) ya no hay nivel "solo 1-2": se mezclan al azar los de 1, 2 y 3 (pedido de Daniel). Ir siempre
+	-- a los de 1 era chocar con todos los demás que también buscan los más vacíos.
 	function(s) return not state.visited[s.id] and inRange(s) end,
 	function(s) return not state.visited[s.id] end,
 	function(s) return true end, -- (todos pasan por usable(): ninguno está vacío)
@@ -2497,6 +2499,12 @@ table.insert(connections, TeleportService.TeleportInitFailed:Connect(function(pl
 	if player ~= LocalPlayer then return end
 	local resultName = result and result.Name or "?"
 	warn("[EggHunter] TeleportInitFailed:", resultName, message)
+	-- (v7.23) si el cartel de error ya lo manejó (a veces llega ANTES que este aviso), no lo repito:
+	-- antes se manejaba dos veces y el segundo podía cortar el salto nuevo que ya estaba en marcha
+	if os.clock() - (H.guiFailAt or -99) < 3 then
+		lastInitFailAt = os.clock()
+		return
+	end
 	lastInitFailAt = os.clock()
 
 	if result == Enum.TeleportResult.IsTeleporting then
@@ -2529,6 +2537,7 @@ table.insert(connections, TeleportService.TeleportInitFailed:Connect(function(pl
 		or string.format("Teleport falló (%s): toca SALTAR otra vez", resultName), THEME.Warn)
 	hopRetryAt = os.clock() + wait
 	hopping = false
+	pcall(function() GuiService:ClearError() end)   -- (v7.23) quita el cartel de error de la pantalla
 end))
 
 -- Respaldo: a veces el error (768-775, p. ej. 769) llega solo como cartel, sin TeleportInitFailed
@@ -2542,18 +2551,36 @@ table.insert(connections, GuiService.ErrorMessageChanged:Connect(function()
 	-- Si no estaba saltando yo, no es asunto mío
 	if not hopping and os.clock() - lastTeleportAt > C.TELEPORT_WAIT then return end
 
-	-- (v7.14) es el respaldo de los MISMOS fallos (768-775: lleno, cerrado, no encontrado): castigo corto
-	if currentTarget then
-		H.markBad(currentTarget, H.softBadTtl())
-		if C.REPORT_DEAD then H.tellWorker("/api/servers/failed", currentTarget) end
+	-- (v7.23) 775 = ya hay un teleport en curso: no es un fallo
+	if code == 775 then return end
+	H.guiFailAt = os.clock()
+
+	-- (v7.23) cada código se trata como su igual de TeleportInitFailed. Antes TODOS sumaban fallos: tres
+	-- "servidor lleno" (772) seguidos esperaban 3, 5 y 7 s y luego mandaban un salto AL AZAR (a un servidor
+	-- lleno de gente). Ahora lleno / no encontrado / cerrándose / sin permiso = siguiente servidor en 1 s.
+	local soft = code == 770 or code == 771 or code == 772 or code == 773
+	local wait
+	if code == 774 then
+		-- Flooded: fui yo saltando muy rápido, el servidor no tiene la culpa
+		wait = 20
+	else
+		if currentTarget then
+			H.markBad(currentTarget, soft and H.softBadTtl() or nil)
+			if C.REPORT_DEAD then H.tellWorker("/api/servers/failed", currentTarget) end
+		end
+		fastRetry = true
+		if soft then
+			wait = 1
+		else
+			teleportFails += 1
+			wait = math.min(1 + 2 * teleportFails, 15)
+		end
 	end
-	teleportFails += 1
-	fastRetry = true
-	local wait = math.min(1 + 2 * teleportFails, 15)
 	setHop(state.autoHop and string.format("Error de teleport (%d), reintento en %ds", code, wait)
 		or string.format("Error de teleport (%d): toca SALTAR otra vez", code), THEME.Warn)
 	hopRetryAt = os.clock() + wait
 	hopping = false
+	pcall(function() GuiService:ClearError() end)   -- (v7.23) quita el cartel de error de la pantalla
 end))
 
 --==================================================
