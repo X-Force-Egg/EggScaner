@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.24"
+local SELF_VERSION = "7.28"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -190,6 +190,8 @@ C.FPS_CAP = 20                 -- límite de FPS en bajo consumo (si tu ejecutor
 
 -- Frescura / disponibilidad
 C.AVAILABLE_STATES = { Slot = true, Dropped = true }
+C.NOTIFY_CARRIED = true   -- v7.28: un huevo que lo llevan ahora mismo SI se avisa (state = "Carried"); Claimed (ya en su base) nunca
+C.UNAVAILABLE_STATES = { Claimed = true }   -- v7.27: "Claimed" (visto en el juego) = alguien ya lo reclamo: no se avisa
 C.NOTIFY_UNKNOWN_STATE = true
 C.STALE_CLEAR_SECONDS = 12
 C.REVALIDATE_UNTIL = 8         -- v7.13: 10 -> 8 (los avisos abren en el segundo 6: la ventana de
@@ -285,7 +287,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.24"
+C.VERSION = "7.28"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -384,7 +386,7 @@ C.ALWAYS_NOTIFY_AREAS = {
 -- (v7.12) Las zonas de Navidad YA NO avisan secretos (Eternal y Divine de Navidad siguen igual). Cualquier otra zona (Titan, Templo,
 -- Cosmic, Cherry Blossom, zonas nuevas...) NO avisa secretos. Eternal y Divine siguen con las
 -- reglas de arriba. Para agregar una zona, pon aquí una palabra de su nombre.
-C.SECRET_AREAS = { "enchanted", "alien", "tundra" }
+C.SECRET_AREAS = { "enchanted", "alien", "tundra", "christmas", "xmas", "navidad" }  -- v7.26: Christmas Village / Christmas Egg vuelven a avisar secretos
 -- (v6.9) Zonas que NUNCA avisan nada, de ninguna rareza (por trozo de texto, SIN espacios).
 -- "torment" atrapa "Storm Torment", "StormTorment", "Stormtorment_02", etc. Gana sobre todas las listas de arriba.
 C.BLOCK_AREAS = { "torment", "stormlands" }   -- v7.10: Stormlands fuera; no sale nada de esa zona
@@ -392,6 +394,22 @@ C.BLOCK_AREAS = { "torment", "stormlands" }   -- v7.10: Stormlands fuera; no sal
 -- esas zonas siguen saliendo igual; para callar la zona entera usa C.BLOCK_AREAS.
 -- "blossom" atrapa "Cherry Blossom", "CherryBlossom", "Blossom Garden"...
 C.NO_ETERNAL_AREAS = { "cosmic", "blossom" }
+
+-- (v7.26) NAVIDAD 2026. Nutcracker Kingdom y Candycane Forest (las 2 primeras zonas): sus SECRET y ETERNAL NO avisan.
+-- Va por zona (trozo de texto, sin espacios) Y por nombre de mascota, asi funciona aunque no sepamos el AreaId exacto.
+C.IGNORE_XMAS_AREAS = { "nutcrackerkingdom", "candycaneforest" }   -- AreaId exactos: "Nutcracker Kingdom" y "Candycane Forest"
+C.IGNORE_XMAS_RARITIES = { Secret = true, Eternal = true }
+C.IGNORE_XMAS_PETS = {
+	["Nutcracker Conductor"] = true, ["General Nutcracker"] = true,   -- Nutcracker Kingdom
+	["Canefang"] = true, ["Frosthorn Beast"] = true,                  -- Candycane Forest
+}
+-- Christmas Village / Christmas Egg: avisan TODO (Secret, Eternal, Divine), pase lo que pase con las listas de zonas.
+C.FORCE_NOTIFY_PETS = {
+	["Borealis Jellyfish"] = true, ["Pinecrest Turtle"] = true, ["Fractal Frost"] = true,   -- Christmas Village
+	["Wicked Tinsel"] = true, ["Tree Spirit"] = true,                                       -- Christmas Egg
+}
+-- Krampus Castle (4a zona de Navidad): avisa TODO lo que cumpla rareza y valor, sin filtros de zona.
+C.FORCE_NOTIFY_AREAS = { "krampuscastle" }   -- AreaId exacto: "Krampus Castle"
 
 -- La clave puede vivir en un archivo local (así no queda escrita en el código de GitHub)
 if canFile then
@@ -986,8 +1004,13 @@ end
 
 local warnedStates = {}
 local function evaluateAvailability(stateName, carrier)
-	if carrier ~= nil then return "unavailable", "lo lleva alguien" end
-	if stateName == "Carried" then return "unavailable", "cargado" end
+	-- Claimed = ya se lo llevaron a su base: nunca se avisa
+	if stateName ~= nil and C.UNAVAILABLE_STATES[stateName] then return "unavailable", "estado: " .. stateName end
+	-- Carried / con portador = lo estan llevando ahora mismo
+	if carrier ~= nil or stateName == "Carried" then
+		if C.NOTIFY_CARRIED then return "available", "lo llevan" end
+		return "unavailable", "cargado"
+	end
 	if stateName ~= nil and C.AVAILABLE_STATES[stateName] then return "available", nil end
 	if stateName == nil then return "unknown", "sin dato de estado" end
 	if not warnedStates[stateName] then
@@ -1007,6 +1030,7 @@ local function buildEgg(egg, now)
 	local stateName = type(egg.State) == "string" and egg.State or nil
 	local dropped = stateName == "Dropped"
 	local status, reason = evaluateAvailability(stateName, egg.CarrierUserId)
+	local carried = status == "available" and (egg.CarrierUserId ~= nil or stateName == "Carried")
 	local area = egg.AreaId or egg.Area or egg.Zone
 
 	local uid = egg.Uid or egg.UID or egg.uid or egg.Id or egg.id
@@ -1026,7 +1050,8 @@ local function buildEgg(egg, now)
 		priority = money * (dropped and C.DROPPED_PRIORITY_BOOST or 1),
 		rarity = RARITIES[RARITY_TABLE[name]] or UNKNOWN_RARITY,
 		knownPrice = PRICE_TABLE[name] ~= nil,
-		state = stateName,
+		state = carried and "Carried" or stateName,
+		carried = carried,
 		version = tonumber(egg.Version) or 0,
 		age = dropped and dropAge(egg.DroppedAt, now) or nil,
 		status = status,
@@ -1063,6 +1088,34 @@ local function areaAllowed(e)
 		if blocked then __log(string.format("Zona vista: \"%s\" -> NO avisa nada (está en C.BLOCK_AREAS)", area)) end
 	end
 	if blocked then return false end
+
+	-- (v7.26) Krampus Castle: todo avisa, sin filtros de zona
+	local rnX = e.rarity and e.rarity.name
+	H.zoneRule = H.zoneRule or {}
+	local zr = H.zoneRule[area]
+	if zr == nil then
+		local flatZ = area:lower():gsub("[^%a%d]+", "")
+		zr = "none"
+		for _, key in ipairs(C.FORCE_NOTIFY_AREAS) do
+			if flatZ:find(key, 1, true) then zr = "force" break end
+		end
+		if zr == "none" then
+			for _, key in ipairs(C.IGNORE_XMAS_AREAS) do
+				if flatZ:find(key, 1, true) then zr = "ignore" break end
+			end
+		end
+		H.zoneRule[area] = zr
+		if zr ~= "none" then
+			__log(string.format("Zona vista: \"%s\" -> %s", area,
+				zr == "force" and "AVISA TODO (C.FORCE_NOTIFY_AREAS)" or "NO avisa Secret/Eternal (C.IGNORE_XMAS_AREAS)"))
+		end
+	end
+	if zr == "force" then return true end
+	-- Nutcracker Kingdom / Candycane Forest: sin Secret ni Eternal (por zona o por nombre)
+	if C.IGNORE_XMAS_RARITIES[rnX] and (zr == "ignore" or C.IGNORE_XMAS_PETS[e.name]) then return false end
+	-- Christmas Village / Christmas Egg: sus mascotas avisan siempre
+	if C.FORCE_NOTIFY_PETS[e.name] then return true end
+
 	-- (v6.8/v7.12) Secretos: solo Bosque Encantado, Alien y Tundra (Navidad ya no)
 	if e.rarity and e.rarity.name == "Secret" then
 		H.secretAreaOk = H.secretAreaOk or {}   -- en H: no suma variables locales (límite de 200)
@@ -1526,6 +1579,7 @@ local function buildRelayEgg(e)
 		maxPlayers = H.peopleMax(),
 		cycleEndsAt = phase and math.floor(serverClock() + (C.CYCLE_SECONDS - phase)) or nil,
 		state = e.state or "unknown",
+		carried = e.carried == true,
 		version = e.version,
 		validatedAt = serverClock(),
 	}

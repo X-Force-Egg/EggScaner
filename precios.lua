@@ -2,6 +2,7 @@ return {
 	-- HUEVOS DE NAVIDAD / INVIERNO FALTANTES
 	{ 50e9,     "Gingerbread Dragon",                  "Divine" },
 	{ 550e6,    "Krampus Elf",                         "Secret" },
+	{ 550e6,    "Wicked Tinsel",                       "Secret" },
 	{ 300e6,    "General Nutcracker",                  "Eternal" },
 	{ 175e6,    "Canefang",                            "Secret" },
 	{ 55e6,     "Nutcracker Conductor",                "Secret" },
