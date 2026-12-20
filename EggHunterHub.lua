@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.28"
+local SELF_VERSION = "7.30"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -190,7 +190,7 @@ C.FPS_CAP = 20                 -- límite de FPS en bajo consumo (si tu ejecutor
 
 -- Frescura / disponibilidad
 C.AVAILABLE_STATES = { Slot = true, Dropped = true }
-C.NOTIFY_CARRIED = true   -- v7.28: un huevo que lo llevan ahora mismo SI se avisa (state = "Carried"); Claimed (ya en su base) nunca
+C.NOTIFY_CARRIED = true   -- v7.30: true = los que lo llevan SI se avisan (state "Carried", el Worker v11.33+ lo muestra en la tarjeta). Claimed (ya en su base) NUNCA se avisa
 C.UNAVAILABLE_STATES = { Claimed = true }   -- v7.27: "Claimed" (visto en el juego) = alguien ya lo reclamo: no se avisa
 C.NOTIFY_UNKNOWN_STATE = true
 C.STALE_CLEAR_SECONDS = 12
@@ -287,7 +287,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.28"
+C.VERSION = "7.30"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
