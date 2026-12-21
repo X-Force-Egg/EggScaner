@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.31"
+local SELF_VERSION = "7.32"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -287,7 +287,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.31"
+C.VERSION = "7.32"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -1743,15 +1743,80 @@ function H.checkRick()
 	__log(string.format("Slick Rick está en el juego: se va en %d s (aviso al radar)", math.floor(left)))
 end
 
-function H.onBloom()
+function H.onBloom(how, endsAt)
 	local t = serverClock()
 	-- una ola dura unos 5 min y la siguiente tarda al menos 1,5 h: si este bot avisó hace menos de 20 min
 	-- (aquí o en el servidor anterior), es la misma ola y no se manda nada.
 	if t - H.evMem.bloom < 1200 then return end
+	endsAt = tonumber(endsAt)
+	if not endsAt or endsAt <= t or endsAt > t + 900 then endsAt = t + 300 end
 	H.evMem.bloom = math.floor(t)
 	H.saveEvMem()
-	H.sendGameEvent("bloom", { at = math.floor(t), endsAt = math.floor(t + 300) })
-	__log("Salieron las mariposas (aviso al radar)")
+	H.sendGameEvent("bloom", { at = math.floor(t), endsAt = math.floor(endsAt) })
+	__log("Salieron las mariposas (aviso al radar, visto por " .. tostring(how or "?") .. ")")
+end
+
+-- v7.32: en la 7.31 solo se escuchaba RE/Butterflies/*, y el 21 dic salieron mariposas y ningún bot avisó:
+-- es probable que el juego solo se las mande a quien ya tiene la red del Árbol Encantado (los bots no).
+-- Ahora también se mira lo que el juego manda a TODOS: el aviso de eventos en vivo (RE/LiveEvents/Began),
+-- la lista de eventos que corren (una vez por ciclo) y los atributos de Workspace. Todo lo que tenga que ver
+-- con mariposas se anota en EggHunterHub_boot.log como "[EVENTO]" para poder revisarlo.
+local function mentionsBloom(v, depth)
+	depth = depth or 0
+	if depth > 4 then return false end
+	if type(v) == "string" then
+		local low = string.lower(v)
+		return string.find(low, "butterfl", 1, true) ~= nil
+	elseif type(v) == "table" then
+		for k, x in pairs(v) do
+			if mentionsBloom(k, depth + 1) or mentionsBloom(x, depth + 1) then return true end
+		end
+	end
+	return false
+end
+-- busca un "cuándo se acaba" (número de segundos del servidor) dentro de lo que mandó el juego
+local function findEnd(v, depth)
+	depth = depth or 0
+	if type(v) ~= "table" or depth > 4 then return nil end
+	for k, x in pairs(v) do
+		local lk = type(k) == "string" and string.lower(k) or ""
+		if type(x) == "number" and (string.find(lk, "end", 1, true) or string.find(lk, "close", 1, true)) then return x end
+		local deep = findEnd(x, depth + 1)
+		if deep then return deep end
+	end
+	return nil
+end
+local function shortDump(v, depth)
+	depth = depth or 0
+	if type(v) ~= "table" then return tostring(v) end
+	if depth > 2 then return "{...}" end
+	local parts, n = {}, 0
+	for k, x in pairs(v) do
+		n = n + 1
+		if n > 12 then parts[#parts + 1] = "..." break end
+		parts[#parts + 1] = tostring(k) .. "=" .. shortDump(x, depth + 1)
+	end
+	return "{" .. table.concat(parts, ", ") .. "}"
+end
+H.evLogged = 0
+function H.evLog(label, payload)
+	if H.evLogged >= 30 then return end
+	H.evLogged += 1
+	local txt = shortDump(payload)
+	if #txt > 400 then txt = string.sub(txt, 1, 400) .. "..." end
+	__log("[EVENTO] " .. label .. " -> " .. txt)
+end
+function H.checkRunningEvents()
+	local okN, net = pcall(function() return ReplicatedStorage.Packages.Networking end)
+	if not okN or not net then return end
+	local rf = net:FindFirstChild("RF/LiveEvents/FetchRunning")
+	if not rf or not rf:IsA("RemoteFunction") then return end
+	local done, ok, a, b = runWithTimeout(8, function() return rf:InvokeServer() end)
+	if not done or not ok then return end
+	if mentionsBloom(a) or mentionsBloom(b) then
+		H.evLog("LiveEvents/FetchRunning", { a, b })
+		pcall(H.onBloom, "lista de eventos", findEnd(a) or findEnd(b))
+	end
 end
 
 H.stateQueue, H.stateFlushing = {}, false
@@ -1789,8 +1854,47 @@ function H.startGameWatch()
 		end
 		for _, n in ipairs({ "RE/Butterflies/Announce", "RE/Butterflies/Spawned" }) do
 			local r = netRemote(n)
-			if r then r.OnClientEvent:Connect(function() pcall(H.onBloom) end) end
+			if r then r.OnClientEvent:Connect(function(...) H.evLog(n, { ... }); pcall(H.onBloom, n) end) end
 		end
+		-- v7.32: avisos de eventos en vivo que el juego manda a todos
+		for _, n in ipairs({ "RE/LiveEvents/Began", "RE/LiveEvents/Ended" }) do
+			local r = netRemote(n)
+			if r then
+				r.OnClientEvent:Connect(function(...)
+					local args = { ... }
+					H.evLog(n, args)
+					if n == "RE/LiveEvents/Began" and mentionsBloom(args) then pcall(H.onBloom, n, findEnd(args)) end
+				end)
+			end
+		end
+		-- v7.32: atributos de Workspace/ReplicatedStorage que hablen de mariposas (gratis: solo se escucha)
+		for _, obj in ipairs({ workspace, ReplicatedStorage }) do
+			pcall(function()
+				obj.AttributeChanged:Connect(function(attr)
+					if not mentionsBloom(attr) then return end
+					local v = obj:GetAttribute(attr)
+					H.evLog("Atributo " .. obj.Name .. "." .. attr, { v })
+					local t = serverClock()
+					if type(v) == "number" and v > t and v < t + 900 then pcall(H.onBloom, "atributo " .. attr, v)
+					elseif v == true then pcall(H.onBloom, "atributo " .. attr) end
+				end)
+			end)
+		end
+		-- v7.32: una vez por ciclo (justo después de que salen los huevos) se mira la lista de eventos que corren,
+		-- por si el bot entró al servidor con las mariposas ya fuera
+		task.spawn(function()
+			local lastCycle = nil
+			while task.wait(5) do
+				local ph = cyclePhase()
+				if ph then
+					local start = math.floor(serverClock() - ph + 0.5)
+					if start ~= lastCycle and ph > 15 and ph < 60 then
+						lastCycle = start
+						pcall(H.checkRunningEvents)
+					end
+				end
+			end
+		end)
 	end
 	if C.EGG_STATE_UPDATES then
 		local shifted = netRemote("RE/EggWorld/FieldEggShifted")
