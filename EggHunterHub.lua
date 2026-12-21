@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.30"
+local SELF_VERSION = "7.31"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -287,7 +287,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.30"
+C.VERSION = "7.31"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -1663,11 +1663,167 @@ local function deliver(pending)
 				return sent, true, code, body, discarded
 			end
 			sent += #claimed
+			for _, e in ipairs(claimed) do pcall(H.markReported, e) end   -- v7.31: seguirlo por si lo roban
 			if i <= #pending then task.wait(1.5) end
 		end
 	end
 	return sent, false, 0, "", discarded
 end
+
+--==================================================
+-- v7.31 EVENTOS DEL JUEGO Y ROBOS (pedido de Daniel, 21 dic 2026)
+--  Todo esto SOLO escucha o lee lo que el juego ya le manda a cualquier jugador: no pregunta nada extra al
+--  servidor del juego ni toca nada.
+--  · Slick Rick: el juego pone en Workspace "BlackMarketVisitId" (inicio de su bloque de 3 h) y
+--    "BlackMarketLeavesAt" (cuándo se va). Se leen al entrar al servidor y cuando cambian (sin bucles), y se
+--    avisa al Worker UNA vez por visita. Si varios bots lo ven, el Worker igual guarda un solo aviso.
+--  · Mariposas: se escucha el aviso del propio juego (RE/Butterflies/Announce y Spawned). Un aviso por ola.
+--  · Robos: los huevos que ESTE bot ya avisó se siguen mientras el bot siga en este servidor
+--    (RE/EggWorld/FieldEggShifted y FieldEggGone). Si lo cargan, lo tiran, vuelve a su nido o lo llevan a una
+--    base, se manda el cambio y el radar lo marca en la tarjeta. Al saltar de servidor se deja de seguir.
+--  Para apagarlo: C.GAME_EVENTS = false (Rick y mariposas) o C.EGG_STATE_UPDATES = false (robos).
+--==================================================
+C.GAME_EVENTS = true
+C.EGG_STATE_UPDATES = true
+H.reported = {}   -- uid -> { name, state } de lo que este bot ya avisó en este servidor
+
+function H.markReported(e)
+	if not C.EGG_STATE_UPDATES or not e or e.uid == nil then return end
+	H.reported[tostring(e.uid)] = { name = e.name, state = e.state or "Slot" }
+end
+
+local function netRemote(name)
+	local okN, net = pcall(function() return ReplicatedStorage.Packages.Networking end)
+	if not okN or not net then return nil end
+	local r = net:FindFirstChild(name)
+	if r and r:IsA("RemoteEvent") then return r end
+	return nil
+end
+
+function H.sendGameEvent(kind, data)
+	if not C.GAME_EVENTS or not C.RELAY_CONFIGURED or not httpRequest then return end
+	task.spawn(function()
+		pcall(post, C.RELAY_URL .. "/api/events", {
+			key = C.RELAY_KEY, botId = BOT_ID, kind = kind,
+			jobId = game.JobId, placeId = tostring(game.PlaceId),
+			visitId = data.visitId, leavesAt = data.leavesAt, at = data.at, endsAt = data.endsAt,
+		})
+	end)
+end
+
+-- Lo ya avisado se guarda también en un archivo (workspace/EggHunterHub_ev.txt): al saltar de servidor el
+-- script arranca de cero y, sin esto, volvería a avisar la MISMA visita de Rick o la MISMA ola de mariposas.
+H.evMem = { rick = 0, bloom = 0 }
+if canFile then
+	pcall(function()
+		if isfile("EggHunterHub_ev.txt") then
+			local a, b = string.match(readfile("EggHunterHub_ev.txt"), "^(%d+)|(%d+)")
+			H.evMem.rick, H.evMem.bloom = tonumber(a) or 0, tonumber(b) or 0
+		end
+	end)
+end
+function H.saveEvMem()
+	if canFile then pcall(writefile, "EggHunterHub_ev.txt", string.format("%d|%d", H.evMem.rick, H.evMem.bloom)) end
+end
+
+function H.checkRick()
+	local okV, visitId = pcall(function() return workspace:GetAttribute("BlackMarketVisitId") end)
+	local okL, leavesAt = pcall(function() return workspace:GetAttribute("BlackMarketLeavesAt") end)
+	visitId = okV and tonumber(visitId) or nil
+	leavesAt = okL and tonumber(leavesAt) or nil
+	if not visitId or not leavesAt then return end
+	local left = leavesAt - serverClock()
+	if left <= 0 or left > 600 then return end   -- ya se fue (o un dato raro)
+	-- Rick viene UNA vez por bloque de 3 h: visitId es ese bloque. Ya avisado (por este bot, aquí o en el
+	-- servidor anterior) = no se manda nada. Si otro bot ya lo avisó, el Worker lo ignora sin escribir.
+	if math.floor(visitId) <= H.evMem.rick then return end
+	H.evMem.rick = math.floor(visitId)
+	H.saveEvMem()
+	H.sendGameEvent("rick", { visitId = visitId, leavesAt = leavesAt })
+	__log(string.format("Slick Rick está en el juego: se va en %d s (aviso al radar)", math.floor(left)))
+end
+
+function H.onBloom()
+	local t = serverClock()
+	-- una ola dura unos 5 min y la siguiente tarda al menos 1,5 h: si este bot avisó hace menos de 20 min
+	-- (aquí o en el servidor anterior), es la misma ola y no se manda nada.
+	if t - H.evMem.bloom < 1200 then return end
+	H.evMem.bloom = math.floor(t)
+	H.saveEvMem()
+	H.sendGameEvent("bloom", { at = math.floor(t), endsAt = math.floor(t + 300) })
+	__log("Salieron las mariposas (aviso al radar)")
+end
+
+H.stateQueue, H.stateFlushing = {}, false
+function H.queueState(uid, st)
+	local r = H.reported[uid]
+	if not r or r.state == st then return end
+	r.state = st
+	H.stateQueue[uid] = { uid = uid, name = r.name, state = st }
+	if H.stateFlushing then return end
+	H.stateFlushing = true
+	task.delay(1, function()   -- se juntan los cambios de 1 s en un solo envío
+		local list = {}
+		for _, v in pairs(H.stateQueue) do list[#list + 1] = v end
+		table.clear(H.stateQueue)
+		H.stateFlushing = false
+		if #list > 0 and C.RELAY_CONFIGURED and httpRequest then
+			pcall(post, C.RELAY_URL .. "/api/eggs/state", {
+				key = C.RELAY_KEY, botId = BOT_ID, jobId = game.JobId, eggs = list,
+			})
+		end
+	end)
+end
+
+function H.startGameWatch()
+	if H.gameWatchOn then return end
+	H.gameWatchOn = true
+	if C.GAME_EVENTS then
+		pcall(H.checkRick)
+		for _, a in ipairs({ "BlackMarketLeavesAt", "BlackMarketVisitId" }) do
+			pcall(function()
+				workspace:GetAttributeChangedSignal(a):Connect(function()
+					task.defer(function() pcall(H.checkRick) end)
+				end)
+			end)
+		end
+		for _, n in ipairs({ "RE/Butterflies/Announce", "RE/Butterflies/Spawned" }) do
+			local r = netRemote(n)
+			if r then r.OnClientEvent:Connect(function() pcall(H.onBloom) end) end
+		end
+	end
+	if C.EGG_STATE_UPDATES then
+		local shifted = netRemote("RE/EggWorld/FieldEggShifted")
+		if shifted then
+			shifted.OnClientEvent:Connect(function(rec)
+				if type(rec) ~= "table" or rec.Uid == nil then return end
+				local uid = tostring(rec.Uid)
+				if not H.reported[uid] then return end
+				local st = rec.State
+				if rec.CarrierUserId ~= nil then st = "Carried" end
+				if st == "Carried" or st == "Dropped" or st == "Slot" then H.queueState(uid, st) end
+			end)
+		end
+		local gone = netRemote("RE/EggWorld/FieldEggGone")
+		if gone then
+			gone.OnClientEvent:Connect(function(uid)
+				if uid == nil then return end
+				uid = tostring(uid)
+				local r = H.reported[uid]
+				-- Solo cuenta como robo si lo estaban cargando. Al final del ciclo el juego quita TODOS los
+				-- huevos (unos 10 s antes del reinicio): eso no es un robo.
+				local ph = cyclePhase()
+				if ph and C.CYCLE_SECONDS - ph < 15 then return end
+				if r and r.state == "Carried" then H.queueState(uid, "Stolen") end
+			end)
+		end
+	end
+end
+task.spawn(function()
+	task.wait(3)
+	local ok, err = pcall(H.startGameWatch)
+	if not ok then warn("[EggHunter] no pude escuchar los eventos del juego:", err) end
+end)
 
 -- v7.1 ARREGLO: al renovarse los huevos hay criaturas NUEVAS, aunque repitan el mismo uid. Antes, un bot que
 -- se quedaba en el mismo servidor seguía recordando "ya avisé esto" del ciclo anterior (sentUids nunca se
