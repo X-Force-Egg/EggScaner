@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.0 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.33 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -15,7 +15,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.32"
+local SELF_VERSION = "7.33"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -75,14 +75,28 @@ local function __appendLog(file, line, maxLen, keep)
 	end)
 end
 
+-- v7.33: las líneas se juntan y se escriben de una sola vez (1 s después). Antes cada línea leía y volvía a
+-- escribir el archivo entero, y al llegar a un servidor salían muchas seguidas justo durante el escaneo.
+local __logBuf, __logPending = {}, false
+local function __flushLog()
+	__logPending = false
+	if #__logBuf == 0 then return end
+	local text = table.concat(__logBuf, "\n")
+	table.clear(__logBuf)
+	__appendLog("EggHunterHub_boot.log", text, 12000, 6000)
+end
+
 local function __log(msg)
 	print("[EggHunter] " .. tostring(msg))
-	__appendLog("EggHunterHub_boot.log", os.date("%Y-%m-%d %H:%M:%S") .. " | " .. tostring(msg), 12000, 6000)
+	__logBuf[#__logBuf + 1] = os.date("%Y-%m-%d %H:%M:%S") .. " | " .. tostring(msg)
+	if __logPending then return end
+	__logPending = true
+	task.delay(1, __flushLog)
 end
 
 do
 	local okE, exName, exVer = pcall(function() return identifyexecutor() end)
-	__log(string.format("v7.0 iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
+	__log(string.format("v" .. SELF_VERSION .. " iniciando • ejecutor=%s • cargado=%s • placeId=%s • queue_on_teleport=%s • archivos=%s • http=%s",
 		okE and (tostring(exName) .. " " .. tostring(exVer or "")) or "desconocido",
 		tostring(game:IsLoaded()), tostring(game.PlaceId),
 		tostring(type(queue_on_teleport) == "function" or type(queueonteleport) == "function"
@@ -181,8 +195,10 @@ C.KEY_FILE = "EggHunterHub_key.txt"
 C.VERSION_FILE = "version.txt" -- v7.5: archivo diminuto en GitHub con solo el número (ej. 7.5). Se mira primero
                                -- y el script entero (99 KB) solo se baja si de verdad hay algo nuevo.
                                -- Si no existe o está raro, se hace como antes: bajar y comparar.
-C.UPDATE_CHECK_SECONDS = 0     -- v7.2: 0 = revisa GitHub EN CADA SALTO; lo que baje se usa desde el salto
-                               -- siguiente. Antes eran 1200 s (20 min) y una versión nueva tardaba en entrar.
+C.UPDATE_CHECK_SECONDS = 120   -- v7.33: 0 -> 120. Con 0 cada bot preguntaba a GitHub en cada salto. GitHub guarda
+                               -- sus archivos unos 5 min, así que preguntar tan seguido no la traía antes.
+                               -- 0 = revisar en cada salto, como de la v7.2 a la v7.32.
+C.UI_CHECK_SECONDS = 900       -- v7.33: el diseño casi nunca cambia: se revisa cada 15 min, no en cada salto
 
 -- Bajo consumo (recomendado para bots 24/7). La UI del hub sigue visible.
 C.LOW_POWER_MODE = true        -- apaga el render 3D (pantalla del juego en negro); pon false si quieres verlo
@@ -205,11 +221,18 @@ C.REVALIDATE_TIMEOUT = 6
 C.NOTIFY_MIN_REMAINING = 60    -- v7.4: 25 -> 60. Con menos de un minuto para la renovacion NO se avisa nada:
                                -- una tarjeta que vive 30 s no le sirve a nadie, solo ensucia el radar.
 C.NOTIFY_RENEW_SETTLE = 6
--- NOTA (v7.11): no hace falta un ajuste de "no saltar antes del reinicio". El bot ya deja de saltar en el
--- segundo C.SEARCH_WINDOW (235), o sea 65 s antes de la renovacion: a partir de ahi entra en descanso
--- (la rama "stale") y se queda quieto hasta que renueven los huevos.
+-- (v7.33) ÚLTIMO SALTO (pedido de Daniel). El bot deja de buscar en el segundo C.SEARCH_WINDOW (235, o sea 65 s
+-- antes del reinicio). Si se quedaba en un servidor que ACABABA DE AVISAR, le ocupaba un lugar al jugador que
+-- llegaba por el aviso. Ahora, si avisó algo en su servidor, hace un último salto a otro y se queda ahí callado:
+-- no avisa nada de lo que vea. Cuando renuevan los huevos avisa lo nuevo y sigue saltando como siempre.
+C.LAST_HOP = true              -- false = quedarse donde esté, como antes
+C.LAST_HOP_MIN_REMAINING = 30  -- el último salto se intenta hasta que falten estos segundos para el reinicio
+C.LAST_HOP_ALONE_REMAINING = 40 -- si está solo, espera hasta aquí: al irse el último, Roblox cierra el servidor y
+                               -- el link del aviso deja de servir
+C.LAST_HOP_ABORT = 12          -- si buscar servidor tardó tanto que falta menos que esto, ya no salta
+C.LAST_HOP_ALWAYS = false      -- true = último salto SIEMPRE, también cuando en su servidor no avisó nada
 C.DROPPED_PRIORITY_BOOST = 2
-C.NOTIFY_HOP_GRACE = 6
+C.NOTIFY_HOP_GRACE = 10        -- v7.33: 6 -> 10 · lo máximo que espera a que salga el aviso antes de saltar
 
 -- Espera a que el servidor se llene tras una renovación
 C.EXPECTED_EGGS = 70
@@ -280,6 +303,8 @@ C.DRY_HOP_JITTER = 0.8         -- v7.6: 1 -> 0.8 · variación al azar del salto
 C.DRY_SCANS_NEEDED = 2
 C.DRY_SCANS_FULL = 1           -- con el servidor ya lleno (EXPECTED_EGGS x FILL_RATIO) basta 1 escaneo sin raro
 C.MIN_HOP_INTERVAL = 10        -- piso anti-"Flooded": segundos mínimos entre un salto normal y el siguiente
+C.RARE_SCANS_NEEDED = 2
+C.RARE_SCANS_FULL = 1          -- v7.33: con el servidor lleno basta 1 escaneo con raro (el aviso ya salió con ese)
 C.DRY_MIN_EGGS = 10
 C.DRY_LOAD_GRACE = 8           -- v7.5: 12 -> 8. Es la espera antes de dar por vacío un servidor que no carga
                                -- huevos; bajarla hace que se salga antes de los servidores muertos.
@@ -287,7 +312,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.32"
+C.VERSION = "7.33"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -307,7 +332,8 @@ C.WORKER_MIN_GAP = 3           -- segundos mínimos entre dos de esas consultas 
 -- "error 772". Ahora se queda quieto y vuelve a preguntar en unos segundos (las listas nuevas traen libres).
 C.WAIT_WHEN_ALL_TAKEN = true
 C.ALL_TAKEN_WAIT = 10          -- segundos entre preguntas mientras no hay libres
-C.ALL_TAKEN_MAX_WAITS = 12     -- tope (~2 min): después salta como antes, para no quedarse pegado nunca
+C.ALL_TAKEN_MAX_WAITS = 30     -- v7.33: 12 -> 30 · tope de esperas (~un ciclo). Con 12, si ya estaba todo revisado, el
+                               -- bot acababa saltando a un servidor donde ya había otro bot.
 -- (v7.18) Al descansar el bot se queda en su servidor y lo vuelve a revisar cuando renuevan los huevos.
 -- Antes ese servidor salía en la lista como "1-2 jugadores" (el bot cuenta) y el Worker mandaba ahí a otro
 -- bot. Ahora el bot lo reserva para el ciclo que viene justo antes de la renovación.
@@ -330,7 +356,8 @@ C.APP_CHECK_SECONDS = 20               -- mientras la app reporta por mí, revis
 C.TRUST_APP = true                     -- false = ignorar a la app y latir siempre al Worker (como v6.0)
 
 -- Descanso ligero: cuando ya no hay nada que buscar hasta la próxima renovación
-C.REST_SCAN_SECONDS = 12       -- escaneo más lento mientras descansa
+C.TICK_SECONDS = 0.5           -- v7.33: 1 -> 0.5 · cada cuánto decide si salta (reacciona antes)
+C.REST_SCAN_SECONDS = 20       -- v7.33: 12 -> 20 · escaneo más lento mientras descansa
 C.REST_WAKE_BEFORE = 20        -- vuelve al ritmo normal estos segundos antes de la renovación
 C.REST_UI_STEP = 5             -- el contador del descanso se actualiza cada tantos segundos
 C.REST_PREFETCH_BEFORE = 15    -- pide la lista de servidores estos segundos antes de despertar
@@ -509,14 +536,15 @@ function H.verOf(src)
 	return maj * 1000 + min
 end
 
--- ¿toca revisar GitHub? Solo cada C.UPDATE_CHECK_SECONDS.
+-- ¿toca revisar GitHub? Solo cada "every" segundos (por defecto, C.UPDATE_CHECK_SECONDS).
 -- Si la revisión falla no se marca, así el siguiente salto vuelve a intentarlo.
-function H.updateDue(file)
-	if not canFile or C.UPDATE_CHECK_SECONDS <= 0 then return true end
+function H.updateDue(file, every)
+	every = every or C.UPDATE_CHECK_SECONDS
+	if not canFile or every <= 0 then return true end
 	local okR, last = pcall(function() return isfile(file) and tonumber(readfile(file)) or 0 end)
 	last = (okR and last) or 0
 	local now = os.time()
-	return last > now or now - last >= C.UPDATE_CHECK_SECONDS
+	return last > now or now - last >= every
 end
 function H.markChecked(file)
 	if canFile then pcall(writefile, file, tostring(os.time())) end
@@ -759,10 +787,10 @@ end
 
 __log("diseño cargado, armando la interfaz")
 
--- Revisa si hay un diseño (UI) nuevo en GitHub, igual que con el script: una vez por salto, en segundo plano.
+-- Revisa si hay un diseño (UI) nuevo en GitHub, igual que con el script: cada C.UI_CHECK_SECONDS, en segundo plano.
 -- Solo se guarda si compila y devuelve la función del diseño; se usa desde el próximo salto.
 H.UI_GOOD = "EggHunterHub_UI.good.lua" -- el último diseño que se armó bien
-if canFile and not _G.EggHunterUiChecked and H.updateDue("EggHunterHub_UI_upd.txt") then
+if canFile and not _G.EggHunterUiChecked and H.updateDue("EggHunterHub_UI_upd.txt", C.UI_CHECK_SECONDS) then
 	_G.EggHunterUiChecked = true
 	task.spawn(function()
 		pcall(function()
@@ -780,7 +808,7 @@ if canFile and not _G.EggHunterUiChecked and H.updateDue("EggHunterHub_UI_upd.tx
 	end)
 end
 
--- Revisa si hay una versión nueva en GitHub (una vez por salto, en segundo plano). Si la hay, la guarda en
+-- Revisa si hay una versión nueva en GitHub (cada C.UPDATE_CHECK_SECONDS, en segundo plano). Si la hay, la guarda en
 -- workspace para el próximo salto; este sigue con lo que ya está corriendo.
 if canFile and C.SCRIPT_URL ~= "" and not _G.EggHunterUpdChecked and H.updateDue("EggHunterHub_upd.txt") then
 	_G.EggHunterUpdChecked = true
@@ -936,6 +964,7 @@ function H.buildPriceTables(list)
 	table.clear(RARITY_TABLE)
 	for k, v in pairs(prices) do PRICE_TABLE[k] = v end
 	for k, v in pairs(rarities) do RARITY_TABLE[k] = v end
+	H.eggMemo = nil   -- precios nuevos: hay que recalcular todos los huevos
 	return n
 end
 
@@ -995,13 +1024,6 @@ local function calculateValue(name, scale, muts)
 	return money, unknown
 end
 
-local function dropAge(droppedAt, now)
-	if type(droppedAt) ~= "number" then return nil end
-	local age = now - droppedAt
-	if age < -15 or age > 7 * 86400 then return nil end
-	return math.max(age, 0)
-end
-
 local warnedStates = {}
 local function evaluateAvailability(stateName, carrier)
 	-- Claimed = ya se lo llevaron a su base: nunca se avisa
@@ -1020,7 +1042,7 @@ local function evaluateAvailability(stateName, carrier)
 	return "unknown", "estado desconocido: " .. stateName
 end
 
-local function buildEgg(egg, now)
+local function buildEgg(egg)
 	local muts = getMutations(egg)
 	local name = egg.AssetCategory or egg.Name or egg.name or egg.Type or "Desconocido"
 	local scale = tonumber(egg.AssetScale or egg.Scale or egg.Size) or 0
@@ -1039,12 +1061,13 @@ local function buildEgg(egg, now)
 	return {
 		uid = uid,
 		key = tostring(uid) .. "|" .. name,
+		notifyKey = game.JobId .. "|" .. tostring(uid) .. "|" .. name,
+		src = egg,   -- el dato crudo del juego, para saber si cambió (H.sameEgg)
 		name = name,
 		area = area or "Zona",
 		scale = scale,
 		mutList = muts,
 		unknownMuts = unknownMuts,
-		money = formatMoney(money),
 		baseMoneyRaw = baseMoney,
 		moneyRaw = money,
 		priority = money * (dropped and C.DROPPED_PRIORITY_BOOST or 1),
@@ -1053,14 +1076,30 @@ local function buildEgg(egg, now)
 		state = carried and "Carried" or stateName,
 		carried = carried,
 		version = tonumber(egg.Version) or 0,
-		age = dropped and dropAge(egg.DroppedAt, now) or nil,
 		status = status,
 		reason = reason,
 	}
 end
 
 local function eggKey(e) return e.key end
-local function notifyKey(e) return game.JobId .. "|" .. eggKey(e) end
+local function notifyKey(e) return e.notifyKey end
+
+-- (v7.33) ¿El huevo llegó igual que en el escaneo anterior? Entonces se reutiliza lo ya calculado. Casi ninguno
+-- cambia entre un escaneo y el siguiente, y antes se recalculaban los ~70 cada vez.
+H.EGG_FIELDS = { "State", "CarrierUserId", "Version", "AssetCategory", "AssetScale", "AreaId", "BaseMutation",
+	"Name", "name", "Type", "Scale", "Size", "Area", "Zone" }
+function H.sameEgg(a, b)
+	for _, f in ipairs(H.EGG_FIELDS) do
+		if a[f] ~= b[f] then return false end
+	end
+	local ma, mb = a.Mutations, b.Mutations
+	if type(ma) ~= "table" or type(mb) ~= "table" then return ma == mb end
+	if #ma ~= #mb then return false end
+	for i = 1, #ma do
+		if ma[i] ~= mb[i] then return false end
+	end
+	return true
+end
 
 local function isNotifiable(e)
 	return e.status == "available" or (e.status == "unknown" and C.NOTIFY_UNKNOWN_STATE)
@@ -1073,6 +1112,28 @@ end
 -- Cada zona nueva queda anotada en el registro con lo que se decidió: así se ve el nombre EXACTO
 -- que usa el juego y ya no hay que adivinar por qué una zona no avisó.
 local areaOk = {}
+-- (v7.33) Cada zona se anota UNA vez por versión del script, no en cada servidor: así el registro no se llena de
+-- lo mismo y se ven los avisos que importan. Lo ya anotado vive en EggHunterHub_zonas.txt.
+function H.logArea(key, msg)
+	if not H.zonesText then
+		H.zonesText = C.VERSION .. "\n"
+		if canFile then
+			pcall(function()
+				local t = isfile("EggHunterHub_zonas.txt") and readfile("EggHunterHub_zonas.txt") or ""
+				if t:sub(1, #H.zonesText) == H.zonesText then H.zonesText = t end
+			end)
+		end
+	end
+	if H.zonesText:find("\n" .. key .. "\n", 1, true) then return end
+	H.zonesText = H.zonesText .. key .. "\n"
+	__log(msg)
+	if not canFile or H.zonesPending then return end
+	H.zonesPending = true
+	task.delay(1, function()
+		H.zonesPending = false
+		pcall(writefile, "EggHunterHub_zonas.txt", H.zonesText)
+	end)
+end
 local function areaAllowed(e)
 	local area = tostring(e.area or "")
 	-- (v6.9) Zonas bloqueadas del todo: nada sale de ahí
@@ -1085,7 +1146,7 @@ local function areaAllowed(e)
 			if flatB:find(key, 1, true) then blocked = true break end
 		end
 		H.blockedAreaOk[area] = blocked
-		if blocked then __log(string.format("Zona vista: \"%s\" -> NO avisa nada (está en C.BLOCK_AREAS)", area)) end
+		if blocked then H.logArea("bloqueada|" .. area, string.format("Zona vista: \"%s\" -> NO avisa nada (está en C.BLOCK_AREAS)", area)) end
 	end
 	if blocked then return false end
 
@@ -1106,7 +1167,7 @@ local function areaAllowed(e)
 		end
 		H.zoneRule[area] = zr
 		if zr ~= "none" then
-			__log(string.format("Zona vista: \"%s\" -> %s", area,
+			H.logArea(zr .. "|" .. area, string.format("Zona vista: \"%s\" -> %s", area,
 				zr == "force" and "AVISA TODO (C.FORCE_NOTIFY_AREAS)" or "NO avisa Secret/Eternal (C.IGNORE_XMAS_AREAS)"))
 		end
 	end
@@ -1128,12 +1189,8 @@ local function areaAllowed(e)
 		end
 		-- (v7.12) Ya no se revisan las palabras de Navidad: sus secretos no avisan.
 		H.secretAreaOk[area] = okS
-		H.secretAreaSeen = H.secretAreaSeen or {}
-		if not H.secretAreaSeen[area] then
-			H.secretAreaSeen[area] = true
-			__log(string.format("Zona vista (secretos): \"%s\" -> %s", area,
-				okS and "SÍ avisa" or "NO avisa (no está en C.SECRET_AREAS)"))
-		end
+		H.logArea("secretos|" .. area, string.format("Zona vista (secretos): \"%s\" -> %s", area,
+			okS and "SÍ avisa" or "NO avisa (no está en C.SECRET_AREAS)"))
 		return okS
 	end
 	-- (v7.11) Eternal: zonas donde ya no se quieren. No toca las otras rarezas de esa zona.
@@ -1148,7 +1205,7 @@ local function areaAllowed(e)
 			end
 			H.eternalAreaNo[area] = ne
 			if ne then
-				__log(string.format("Zona vista (eternos): \"%s\" -> NO avisa eternos (esta en C.NO_ETERNAL_AREAS)", area))
+				H.logArea("eternos|" .. area, string.format("Zona vista (eternos): \"%s\" -> NO avisa eternos (esta en C.NO_ETERNAL_AREAS)", area))
 			end
 		end
 		if ne then return false end
@@ -1177,12 +1234,8 @@ local function areaAllowed(e)
 	end
 
 	areaOk[area] = allowed
-	H.areaSeen = H.areaSeen or {}
-	if not H.areaSeen[area] then
-		H.areaSeen[area] = true
-		__log(string.format("Zona vista: \"%s\" -> %s", area,
-			allowed and "SÍ avisa" or "NO avisa (está en NO_NOTIFY_AREAS)"))
-	end
+	H.logArea("zona|" .. area, string.format("Zona vista: \"%s\" -> %s", area,
+		allowed and "SÍ avisa" or "NO avisa (está en NO_NOTIFY_AREAS)"))
 	return allowed
 end
 
@@ -1327,7 +1380,9 @@ local function getSnapshotRemote()
 		return rememberRemote(target)
 	end
 
-	if os.clock() - lastFullSearch < 20 then return nil end
+	-- v7.33: recorrer TODO el juego es lo más pesado del script; recién llegado casi siempre es solo que
+	-- ReplicatedStorage no terminó de cargar, así que primero se le dan 10 s.
+	if os.clock() - ARRIVED_AT < 10 or os.clock() - lastFullSearch < 20 then return nil end
 	lastFullSearch = os.clock()
 	for _, obj in ipairs(game:GetDescendants()) do
 		if obj:IsA("RemoteFunction") and string.find(string.lower(obj.Name), "eggsnapshot", 1, true) then
@@ -1366,9 +1421,23 @@ function cyclePhase()
 	return (serverClock() - offset) % C.CYCLE_SECONDS
 end
 
+-- Hora (en segundos) a la que empezó el ciclo actual: sirve para saber si algo guardado es de ESTE ciclo
+function H.cycleStart(phase)
+	return math.floor(serverClock() - phase + 0.5)
+end
+
+-- (v7.33) ¿Llegué aquí con el último salto de este ciclo? Entonces no se avisa nada ni se vuelve a saltar
+-- hasta que renueven los huevos. Va en el archivo de estado porque el script arranca de cero en cada salto.
+function H.onLastServer()
+	local phase = cyclePhase()
+	return phase ~= nil and type(state.lastHopCycle) == "number" and state.lastHopFrom ~= game.JobId
+		and math.abs(state.lastHopCycle - H.cycleStart(phase)) <= 2
+end
+
 local function cycleBlocksNotify()
 	local phase = cyclePhase()
 	if not phase then return false end
+	if H.onLastServer() then return true, "último servidor: espero el reinicio" end
 	local remaining = C.CYCLE_SECONDS - phase
 	if remaining < C.NOTIFY_MIN_REMAINING then
 		return true, "renovación en " .. math.ceil(remaining) .. "s"
@@ -1424,17 +1493,22 @@ end
 -- ESCANEO
 --==================================================
 local function buildList(records)
-	local fresh, now = {}, serverClock()
+	local fresh, old, memo = {}, H.eggMemo or {}, {}
 	for _, egg in pairs(records) do
 		if type(egg) == "table" then
-			local okEgg, built = pcall(buildEgg, egg, now)
+			local id = egg.Uid or egg.UID or egg.uid or egg.Id or egg.id
+			local prev = id ~= nil and old[id] or nil
+			local okEgg, built = true, prev
+			if not prev or not H.sameEgg(prev.src, egg) then okEgg, built = pcall(buildEgg, egg) end
 			if okEgg then
 				fresh[#fresh + 1] = built
+				if id ~= nil then memo[id] = built end
 			else
 				warn("[EggHunter] huevo ignorado:", built)
 			end
 		end
 	end
+	H.eggMemo = memo
 	return fresh
 end
 
@@ -1564,7 +1638,7 @@ local function buildRelayEgg(e)
 		uid = tostring(e.uid),
 		name = e.name,
 		rarity = e.rarity.name,
-		value = "$" .. e.money .. "/s",
+		value = "$" .. formatMoney(e.moneyRaw) .. "/s",
 		valueRaw = e.moneyRaw,
 		baseValue = "$" .. formatMoney(e.baseMoneyRaw or e.moneyRaw) .. "/s",   -- (v7.12) valor base, sin mutaciones
 		baseValueRaw = e.baseMoneyRaw or e.moneyRaw,
@@ -1843,24 +1917,26 @@ end
 function H.startGameWatch()
 	if H.gameWatchOn then return end
 	H.gameWatchOn = true
+	-- v7.33: se guardan en "connections" para soltarlas si otra copia toma el control (si no, avisaban las dos)
+	local function on(signal, fn) table.insert(connections, signal:Connect(fn)) end
 	if C.GAME_EVENTS then
 		pcall(H.checkRick)
 		for _, a in ipairs({ "BlackMarketLeavesAt", "BlackMarketVisitId" }) do
 			pcall(function()
-				workspace:GetAttributeChangedSignal(a):Connect(function()
+				on(workspace:GetAttributeChangedSignal(a), function()
 					task.defer(function() pcall(H.checkRick) end)
 				end)
 			end)
 		end
 		for _, n in ipairs({ "RE/Butterflies/Announce", "RE/Butterflies/Spawned" }) do
 			local r = netRemote(n)
-			if r then r.OnClientEvent:Connect(function(...) H.evLog(n, { ... }); pcall(H.onBloom, n) end) end
+			if r then on(r.OnClientEvent, function(...) H.evLog(n, { ... }); pcall(H.onBloom, n) end) end
 		end
 		-- v7.32: avisos de eventos en vivo que el juego manda a todos
 		for _, n in ipairs({ "RE/LiveEvents/Began", "RE/LiveEvents/Ended" }) do
 			local r = netRemote(n)
 			if r then
-				r.OnClientEvent:Connect(function(...)
+				on(r.OnClientEvent, function(...)
 					local args = { ... }
 					H.evLog(n, args)
 					if n == "RE/LiveEvents/Began" and mentionsBloom(args) then pcall(H.onBloom, n, findEnd(args)) end
@@ -1870,7 +1946,7 @@ function H.startGameWatch()
 		-- v7.32: atributos de Workspace/ReplicatedStorage que hablen de mariposas (gratis: solo se escucha)
 		for _, obj in ipairs({ workspace, ReplicatedStorage }) do
 			pcall(function()
-				obj.AttributeChanged:Connect(function(attr)
+				on(obj.AttributeChanged, function(attr)
 					if not mentionsBloom(attr) then return end
 					local v = obj:GetAttribute(attr)
 					H.evLog("Atributo " .. obj.Name .. "." .. attr, { v })
@@ -1884,7 +1960,7 @@ function H.startGameWatch()
 		-- por si el bot entró al servidor con las mariposas ya fuera
 		task.spawn(function()
 			local lastCycle = nil
-			while task.wait(5) do
+			while task.wait(5) and UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
 				local ph = cyclePhase()
 				if ph then
 					local start = math.floor(serverClock() - ph + 0.5)
@@ -1899,7 +1975,7 @@ function H.startGameWatch()
 	if C.EGG_STATE_UPDATES then
 		local shifted = netRemote("RE/EggWorld/FieldEggShifted")
 		if shifted then
-			shifted.OnClientEvent:Connect(function(rec)
+			on(shifted.OnClientEvent, function(rec)
 				if type(rec) ~= "table" or rec.Uid == nil then return end
 				local uid = tostring(rec.Uid)
 				if not H.reported[uid] then return end
@@ -1910,7 +1986,7 @@ function H.startGameWatch()
 		end
 		local gone = netRemote("RE/EggWorld/FieldEggGone")
 		if gone then
-			gone.OnClientEvent:Connect(function(uid)
+			on(gone.OnClientEvent, function(uid)
 				if uid == nil then return end
 				uid = tostring(uid)
 				local r = H.reported[uid]
@@ -1936,11 +2012,19 @@ end)
 function H.forgetSentOnRenew()
 	local phase = cyclePhase()
 	if not phase then return end
-	local start = math.floor(serverClock() - phase + 0.5)
+	local start = H.cycleStart(phase)
 	if _G.EggHunterSentCycle == start then return end
 	_G.EggHunterSentCycle = start
 	table.clear(sentUids)
+	table.clear(H.reported)   -- v7.33: los huevos del ciclo anterior ya no existen, no hay robos que seguir
 	H.skipLogged = nil
+end
+
+-- (v7.33) ¿Este bot avisó algo de ESTE servidor en ESTE ciclo? (o sea: puede venir gente por el aviso)
+function H.reportedHere()
+	local phase = cyclePhase()
+	return phase ~= nil and next(sentUids) ~= nil and type(_G.EggHunterSentCycle) == "number"
+		and math.abs(_G.EggHunterSentCycle - H.cycleStart(phase)) <= 2
 end
 
 local function isAutoNotifyCandidate(e)
@@ -1970,7 +2054,7 @@ function H.logSkipped(e)
 		why = "motivo desconocido"
 	end
 	__log(string.format("NO avisé %s (%s · $%s/s · x%.2f · %s): %s",
-		tostring(e.name), tostring(e.rarity.name), tostring(e.money), e.scale, tostring(e.area), why))
+		tostring(e.name), tostring(e.rarity.name), formatMoney(e.moneyRaw), e.scale, tostring(e.area), why))
 end
 
 local function notifyRadar(list)
@@ -2182,13 +2266,28 @@ local function isBad(id)
 	return false
 end
 
+-- (v7.33) ¿Ya revisé ese servidor en ESTE ciclo? Sus huevos no cambian hasta la renovación, así que volver es
+-- perder el salto (y si lo avisé, es estorbar). Antes, al final del ciclo, los bots regresaban a los suyos.
+-- Cuando ya casi renuevan no aplica: lo que se pide ahí se usa en el ciclo que viene.
+function H.seenThisCycle(id)
+	local t = state.visited[id]
+	local phase = cyclePhase()
+	if type(t) ~= "number" or not phase or C.CYCLE_SECONDS - phase < C.LAST_HOP_MIN_REMAINING then return false end
+	return t >= H.cycleStart(phase)
+end
+
 -- Guardado con "debounce": agrupa escrituras. saveState(true) escribe de inmediato.
 local saveDirty, saveScheduled = false, false
 function saveState(immediate)
 	if not canFile then return end
 	if immediate == true then
 		saveDirty = false
-		pcall(function() writefile(C.SAVE_FILE, HttpService:JSONEncode(state)) end)
+		pcall(function()
+			local json = HttpService:JSONEncode(state)
+			if json == H.savedJson then return end   -- v7.33: nada cambió, no se toca el disco
+			writefile(C.SAVE_FILE, json)
+			H.savedJson = json
+		end)
 		return
 	end
 	saveDirty = true
@@ -2232,6 +2331,9 @@ local function loadState()
 					if type(d.pricesAt) == "number" then state.pricesAt = d.pricesAt end
 					if type(d.pricesCheckAt) == "number" then state.pricesCheckAt = d.pricesCheckAt end
 					if type(d.rareCycleStart) == "number" then state.rareCycleStart = d.rareCycleStart end
+					if type(d.lastHopCycle) == "number" then state.lastHopCycle = d.lastHopCycle end
+					if type(d.lastHopFrom) == "string" then state.lastHopFrom = d.lastHopFrom end
+					if type(d.dry) == "table" then state.dry = d.dry end
 				end
 			end
 		end)
@@ -2371,11 +2473,15 @@ local function fetchServersFromWorker()
 		table.sort(visited, function(a, b) return a.t > b.t end)
 		for i = 1, #visited do visited[i] = visited[i].id end
 		for i = #visited, 101, -1 do visited[i] = nil end
+		-- los de este ciclo van como "no me sirven": el Worker me los volvía a dar porque la reserva es mía
+		for _, id in ipairs(visited) do
+			if #bad < 40 and H.seenThisCycle(id) then bad[#bad + 1] = id end
+		end
 		for id, t in pairs(state.bad or {}) do
-			if #bad < 40 and type(t) == "number" and now - t < C.BAD_SERVER_TTL then bad[#bad + 1] = id end
+			if #bad < 80 and type(t) == "number" and now - t < C.BAD_SERVER_TTL then bad[#bad + 1] = id end
 		end
 		for id, t in pairs(badServers) do
-			if #bad < 60 and os.clock() - t < C.BAD_SERVER_TTL then bad[#bad + 1] = id end
+			if #bad < 100 and os.clock() - t < C.BAD_SERVER_TTL then bad[#bad + 1] = id end
 		end
 	end
 
@@ -2584,9 +2690,37 @@ function H.takePick(peek)
 	return nil
 end
 
+-- (v7.33) Servidores que este bot revisó en este ciclo y NO tenían nada que avisar: nadie va a llegar a ellos por
+-- un aviso y siguen reservados a mi nombre. Son el respaldo del último salto cuando el Worker ya no tiene libres.
+function H.rememberDry()
+	local phase = cyclePhase()
+	if not phase or H.reportedHere() then return end
+	local start, keep = H.cycleStart(phase), {}
+	for _, d in ipairs(state.dry or {}) do
+		if type(d) == "table" and type(d.cycle) == "number" and math.abs(d.cycle - start) <= 2
+			and d.id ~= game.JobId and #keep < 5 then keep[#keep + 1] = d end
+	end
+	table.insert(keep, 1, { id = game.JobId, playing = math.max(0, #Players:GetPlayers() - 1), maxPlayers = H.peopleMax(), cycle = start })
+	state.dry = keep
+end
+function H.takeDry()
+	local phase = cyclePhase()
+	while phase and type(state.dry) == "table" and #state.dry > 0 do
+		local d = table.remove(state.dry, 1)
+		if type(d) == "table" and type(d.id) == "string" and d.id ~= game.JobId and type(d.cycle) == "number"
+			and math.abs(d.cycle - H.cycleStart(phase)) <= 2 and not isBad(d.id) and usable(d) then
+			return { id = d.id, playing = d.playing, maxPlayers = d.maxPlayers, reserved = true }
+		end
+	end
+	return nil
+end
+
 local function prefetchList()
 	if fetching then return end
 	if #serverCache > 0 and os.clock() - cacheAt < C.LIST_MAX_AGE then return end
+	-- v7.33: acabo de preguntar, o el Worker acaba de decir que no quedan libres: no insisto
+	if os.clock() - (H.lastWorkerAsk or -1e9) < C.WORKER_MIN_GAP then return end
+	if H.allTakenAt and os.clock() - H.allTakenAt < C.ALL_TAKEN_WAIT then return end
 	-- Ya tengo una elección reservada para el próximo salto: no gasto otra consulta
 	if H.takePick(true) then return end
 	task.spawn(refreshList)
@@ -2612,9 +2746,16 @@ local function pickServer()
 	reserved = H.takePick()
 	if reserved then return reserved end
 
+	-- (v7.33) sin libres y con un aviso mío aquí (o es el último salto): en vez de quedarme estorbando, vuelvo a
+	-- uno que ya revisé y no tenía nada.
+	if H.goingLast or H.reportedHere() then
+		reserved = H.takeDry()
+		if reserved then return reserved end
+	end
+
 	-- (v7.18) el Worker dice que no queda ningún servidor libre: espero en vez de meterme en uno ya
 	-- reservado por otro bot (ya revisado este ciclo, con otro bot dentro y con riesgo de "lleno")
-	if C.WAIT_WHEN_ALL_TAKEN and workerPicksOn() and H.allTakenAt and os.clock() - H.allTakenAt < 15
+	if C.WAIT_WHEN_ALL_TAKEN and not H.goingLast and workerPicksOn() and H.allTakenAt and os.clock() - H.allTakenAt < 15
 		and (H.takenWaits or 0) < C.ALL_TAKEN_MAX_WAITS then
 		H.takenWaits = (H.takenWaits or 0) + 1
 		return nil, string.format("Sin servidores libres de %d-%d jugadores", C.MIN_PLAYERS, C.MAX_PLAYERS_HARD), "wait"
@@ -2638,7 +2779,8 @@ local function pickServer()
 	for _, accept in ipairs(TIERS) do
 		local pool = {}
 		for _, s in ipairs(serverCache) do
-			if not seen[s.id] and s.id ~= game.JobId and not isBad(s.id) and usable(s) and accept(s) then
+			if not seen[s.id] and s.id ~= game.JobId and not isBad(s.id) and not H.seenThisCycle(s.id)
+				and usable(s) and accept(s) then
 				pool[#pool + 1] = s
 			end
 		end
@@ -2685,6 +2827,12 @@ local function doHop(myToken)
 		-- Si el vigilante reinició este salto mientras esperaba, salgo
 		if hopToken ~= myToken then return end
 
+		-- (v7.33) el último salto ya no alcanza a llegar antes del reinicio: me quedo
+		if H.goingLast and C.CYCLE_SECONDS - (cyclePhase() or 0) < C.LAST_HOP_ABORT then
+			hopping = false
+			return
+		end
+
 		if server and teleportFails >= C.FAILS_BEFORE_RANDOM then
 			-- Varios teleports seguidos fallaron: pruebo uno aleatorio
 			server = nil
@@ -2722,6 +2870,11 @@ local function doHop(myToken)
 	currentTarget = server and server.id or nil
 	hopStage = "teleport"
 	state.lastHopAt = os.time()
+	state.visited[game.JobId] = os.time()   -- v7.33: si llegué en el ciclo anterior, también lo revisé en este
+	if H.goingLast then
+		state.lastHopCycle, state.lastHopFrom = H.cycleStart(cyclePhase() or 0), game.JobId
+	end
+	__flushLog()
 	saveState(true) -- vacío el estado a disco antes de salir (si no, se perdería al cambiar de servidor)
 
 	local ok, perr
@@ -2765,7 +2918,8 @@ local function doHop(myToken)
 	end)
 end
 
-local function hopServer()
+-- last = true: es el último salto del ciclo (ver C.LAST_HOP)
+local function hopServer(last)
 	if hopping then return end
 	if C.HOP_MODE ~= "random" and not httpRequest then
 		setHop("Tu ejecutor no tiene request()", THEME.Warn)
@@ -2781,6 +2935,7 @@ local function hopServer()
 	end
 
 	hopping = true
+	H.goingLast = last == true
 	hopToken += 1
 	hopStage = "pick"
 	hopStartedAt = os.clock()
@@ -2899,12 +3054,16 @@ end))
 -- AYUDAS DE LA CACERÍA
 --==================================================
 local function hasRareHere()
+	if H.rareList == eggs then return H.rareHere end   -- v7.33: se calcula una vez por escaneo, no en cada tick
+	local found = false
 	for _, e in ipairs(eggs) do
 		if C.NOTIFY_RARITIES[e.rarity.name] and e.moneyRaw >= C.RARE_MIN_VALUE and areaAllowed(e) and isNotifiable(e) then
-			return true
+			found = true
+			break
 		end
 	end
-	return false
+	H.rareList, H.rareHere = eggs, found
+	return found
 end
 
 local function hasPendingNotify()
@@ -2915,6 +3074,21 @@ local function hasPendingNotify()
 		if isAutoNotifyCandidate(e) then return true end
 	end
 	return false
+end
+
+-- (v7.33) ¿Toca el último salto? Devuelve nil = no, me quedo aquí · "go" = salta ya · "send" = todavía no
+-- (sale un aviso o acabo de llegar) · "alone" = estoy solo, aguanto un poco para que el link siga vivo.
+function H.lastHopCheck(remain)
+	if not C.LAST_HOP or remain < C.LAST_HOP_MIN_REMAINING or H.onLastServer() then return nil end
+	local reported = H.reportedHere()
+	if not reported and not C.LAST_HOP_ALWAYS then return nil end
+	if sending or hasPendingNotify() then return "send" end
+	if reported and C.HOLD_IF_ALONE and #Players:GetPlayers() <= 1 and remain > C.LAST_HOP_ALONE_REMAINING then
+		return "alone"
+	end
+	local sinceHop = os.time() - (state.lastHopAt or 0)
+	if sinceHop >= 0 and sinceHop < C.MIN_HOP_INTERVAL then return "send" end
+	return "go"
 end
 
 -- ¿Se están llenando todavía los huevos?
@@ -2947,7 +3121,7 @@ end
 local huntStartedAt = os.clock()
 local hopAt, hopCap
 
--- Un "tick" de la cacería (cada segundo). Corre dentro de pcall: un error ya no mata el bucle.
+-- Un "tick" de la cacería (cada C.TICK_SECONDS). Corre dentro de pcall: un error ya no mata el bucle.
 local function huntTick()
 	-- Vigilante: si el salto se quedó pegado (buscando servidor o ya mandado), lo reinicio
 	if hopping and ((hopStage == "pick" and os.clock() - hopStartedAt > C.HOP_STUCK_SECONDS)
@@ -3014,16 +3188,17 @@ local function huntTick()
 			end
 		end
 	end
-	local rareConfirmed = rareConfirmCount >= 2 and scannedOnce
+	local full = #eggs >= math.ceil(C.EXPECTED_EGGS * C.FILL_RATIO)
+	local rareConfirmed = rareConfirmCount >= (full and C.RARE_SCANS_FULL or C.RARE_SCANS_NEEDED) and scannedOnce
 		and (os.clock() - lastScan.at) < 25 and rareHere
 	-- servidor ya lleno de huevos: con 1 escaneo sin raro alcanza; si no, se piden los de siempre
-	local dryNeeded = (#eggs >= math.ceil(C.EXPECTED_EGGS * C.FILL_RATIO)) and C.DRY_SCANS_FULL or C.DRY_SCANS_NEEDED
+	local dryNeeded = full and C.DRY_SCANS_FULL or C.DRY_SCANS_NEEDED
 	local dryConfirmed = C.HOP_WHEN_DRY and not rareConfirmed
 		and dryCount >= dryNeeded and scannedOnce
 
 	-- Salió un raro: este ciclo se busca con la ventana larga (aunque ya estuviera descansando)
 	if rareConfirmed and phase and not foundCycle then
-		state.rareCycleStart = math.floor(serverClock() - phase + 0.5)
+		state.rareCycleStart = H.cycleStart(phase)
 		saveState()
 		foundCycle = true
 		windowLen = C.SEARCH_WINDOW
@@ -3042,8 +3217,21 @@ local function huntTick()
 	elseif stale then
 		hopAt, hopCap = nil, nil
 		dryCount = 0
-		botMode = "resting"
 		local remain = math.max(0, math.ceil(C.CYCLE_SECONDS - phase))
+		-- (v7.33) si avisé algo aquí, me voy a otro servidor para dejarle el lugar al jugador
+		local last = H.lastHopCheck(remain)
+		if last == "go" then
+			setHop("Último salto: dejo libre este servidor", THEME.Gold)
+			print("[EggHunter] Último salto del ciclo: dejo libre el servidor que avisé")
+			hopServer(true)
+			return
+		elseif last then
+			botMode = last == "alone" and "holding" or "hunting"
+			setHop(last == "alone" and "Avisé aquí y estoy solo: aguanto un poco antes del último salto"
+				or "Termino el aviso y hago el último salto", THEME.Gold)
+			return
+		end
+		botMode = "resting"
 		-- Descanso ligero: escanea lento hasta poco antes de la renovación
 		restMode = remain > C.REST_WAKE_BEFORE
 		-- Justo antes de despertar pide la lista (el Worker la reparte desde su caché compartida)
@@ -3066,6 +3254,10 @@ local function huntTick()
 			hopAt, hopCap = nil, nil
 			botMode = "holding"
 			setHop("¡Raro aquí! Estoy solo: me quedo para que el link siga vivo", THEME.Gold)
+		elseif rareConfirmed and phase and phase < C.NOTIFY_RENEW_SETTLE then
+			-- (v7.33) recién renovado: los avisos abren en el segundo NOTIFY_RENEW_SETTLE. Primero avisa, luego salta.
+			hopAt, hopCap = nil, nil
+			setHop("¡Raro aquí! Aviso en un momento y salto", THEME.Gold)
 		else
 			if not hopAt then
 				local base = fastRetry and 1 or (rareConfirmed and C.HOP_DELAY_SECONDS or C.DRY_HOP_DELAY)
@@ -3096,6 +3288,7 @@ local function huntTick()
 			else
 				hopAt, hopCap = nil, nil
 				dryCount = 0
+				if not rareConfirmed then H.rememberDry() end
 				print(rareConfirmed and "[EggHunter] Salto: raro confirmado en esta sala"
 					or "[EggHunter] Salto: sala sin raros, sigo buscando")
 				hopServer()
@@ -3117,7 +3310,7 @@ end
 task.spawn(function()
 	local lastErrAt, errCount = 0, 0
 	while UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
-		task.wait(1)
+		task.wait(C.TICK_SECONDS)
 		local ok, err = pcall(huntTick)
 		if not ok then
 			errCount += 1
@@ -3356,7 +3549,9 @@ end
 task.delay(0.25, loadEggs)  -- v7.13: 0.5 -> 0.25, se escanea apenas llega
 -- Pide la lista de servidores apenas llego (si ya hay una fresca en caché no hace nada),
 -- así el primer salto no tiene que esperar a Roblox.
-if state.autoHop then task.delay(1.5, prefetchList) end
+-- v7.33: 1.5 -> 0.3 s, y solo si todavía se va a saltar en este ciclo (al llegar a descansar, esa reserva
+-- caducaba sin usarse y le quitaba un servidor libre a otro bot).
+if state.autoHop and (cyclePhase() or 0) < C.SEARCH_WINDOW then task.delay(0.3, prefetchList) end
 
 if SELF_VERSION ~= C.VERSION then
 	__log("AVISO: SELF_VERSION (" .. tostring(SELF_VERSION) .. ") no coincide con C.VERSION ("
@@ -3375,6 +3570,7 @@ local function __run(try)
 	if ok and res ~= "retry" then return end
 	if not ok then
 		__log("ERROR FATAL: el script se cayó:\n" .. tostring(res))
+		__flushLog()
 		if bootCleanup then pcall(bootCleanup) end
 	end
 	bootCleanup = nil

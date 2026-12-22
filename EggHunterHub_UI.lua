@@ -1,8 +1,10 @@
 --[[
-	EGG HUNTER HUB - DISEÑO (UI) v5.4
+	EGG HUNTER HUB - DISEÑO (UI) v5.5
 	Va en la carpeta workspace del ejecutor como EggHunterHub_UI.lua; lo carga EggHunterHub.lua.
 	Solo interfaz, sin lógica: panel compacto con estado, AUTO HOP, SALTAR, AUTO y ACTUALIZAR.
 	Punto de enlace (arriba a la derecha): verde = el Worker responde, rojo = hay un problema, gris = sin datos aún.
+	v5.5: se ve igual, trabaja menos. El panel se arma completo ANTES de ponerlo en pantalla y solo se toca lo que
+	de verdad cambió (cada cambio, aunque sea al mismo valor de antes, cuesta).
 ]]
 
 return function()
@@ -48,6 +50,16 @@ return function()
 		for k, v in pairs(props) do obj[k] = v end
 		obj.Parent = parent
 		return obj
+	end
+
+	-- Cambia una propiedad solo si es distinta de la que se puso la última vez
+	local shown = {}
+	local function put(obj, prop, value)
+		local last = shown[obj]
+		if not last then last = {} shown[obj] = last end
+		if last[prop] == value then return end
+		last[prop] = value
+		obj[prop] = value
 	end
 
 	local function style(obj, radius, strokeColor, strokeTransparency)
@@ -108,15 +120,16 @@ return function()
 
 	-- Prueba gethui() y, si falla, PlayerGui
 	do
-		local parents = {}
-		pcall(function()
-			if gethui then table.insert(parents, gethui()) end
-		end)
-		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 30)
-		if pg then table.insert(parents, pg) end
-
-		for _, par in ipairs(parents) do
-			if pcall(function() ScreenGui.Parent = par end) and ScreenGui.Parent then break end
+		local function try(getParent)
+			pcall(function() ScreenGui.Parent = getParent() end)
+			return ScreenGui.Parent ~= nil
+		end
+		-- PlayerGui solo se busca (y se espera) si gethui() no sirvió
+		local placed = type(gethui) == "function" and try(gethui)
+		if not placed then
+			try(function()
+				return LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 30)
+			end)
 		end
 		if not ScreenGui.Parent then
 			error("no se pudo colocar la interfaz (ni en gethui ni en PlayerGui)")
@@ -136,7 +149,7 @@ return function()
 		BorderSizePixel = 0,
 		Active = true,
 		ClipsDescendants = true,
-	}, ScreenGui), 12, THEME.Accent, 0.4)
+	}, nil), 12, THEME.Accent, 0.4)
 
 	local Header = new("Frame", {
 		Size = UDim2.new(1, 0, 0, HEAD_H),
@@ -210,10 +223,14 @@ return function()
 
 	-- Tamaño: se ajusta a pantallas chicas
 	local camera = workspace.CurrentCamera
+	local lastW, lastH
 	local function applySize()
 		local vp = camera and camera.ViewportSize or Vector2.new(800, 600)
 		local width = math.clamp(vp.X - 24, 280, 330)
-		Main.Size = UDim2.fromOffset(width, UI.minimized and HEAD_H or FULL_H)
+		local height = UI.minimized and HEAD_H or FULL_H
+		if width == lastW and height == lastH then return end
+		lastW, lastH = width, height
+		Main.Size = UDim2.fromOffset(width, height)
 	end
 	local viewConn = camera and camera:GetPropertyChangedSignal("ViewportSize"):Connect(applySize)
 	applySize()
@@ -260,25 +277,25 @@ return function()
 	-- API PÚBLICA
 	--==================================================
 	function UI.alive() return ScreenGui.Parent ~= nil end
-	function UI.setSubtitle(text) Sub.Text = text end
+	function UI.setSubtitle(text) put(Sub, "Text", text) end
 	function UI.setHop(text, color)
-		HopLabel.Text = text
-		HopLabel.TextColor3 = color or THEME.Muted
+		put(HopLabel, "Text", text)
+		put(HopLabel, "TextColor3", color or THEME.Muted)
 	end
-	function UI.setRefreshing(on) RefreshBtn.Text = on and "CARGANDO..." or "ACTUALIZAR" end
+	function UI.setRefreshing(on) put(RefreshBtn, "Text", on and "CARGANDO..." or "ACTUALIZAR") end
 	function UI.setStats(available, best)
-		CountLabel.Text = tostring(available) .. " disp. • " .. tostring(best)
+		put(CountLabel, "Text", tostring(available) .. " disp. • " .. tostring(best))
 	end
 	function UI.setAuto(on)
-		AutoBtn.BackgroundColor3 = on and THEME.Green or OFF_COLOR
-		Dot.BackgroundColor3 = on and THEME.Green or THEME.Muted
+		put(AutoBtn, "BackgroundColor3", on and THEME.Green or OFF_COLOR)
+		put(Dot, "BackgroundColor3", on and THEME.Green or THEME.Muted)
 	end
 	function UI.setLink(ok, text)
-		LinkDot.BackgroundColor3 = ok and THEME.Green or THEME.Red
+		put(LinkDot, "BackgroundColor3", ok and THEME.Green or THEME.Red)
 		LinkDot:SetAttribute("status", tostring(text or ""))
 	end
 	function UI.setAutoHop(on)
-		AutoHopBtn.BackgroundColor3 = on and THEME.Purple or OFF_COLOR
+		put(AutoHopBtn, "BackgroundColor3", on and THEME.Purple or OFF_COLOR)
 	end
 
 	--==================================================
@@ -300,6 +317,8 @@ return function()
 	ScreenGui.Destroying:Connect(function()
 		if viewConn then viewConn:Disconnect() end
 	end)
+
+	Main.Parent = ScreenGui -- ya completo: se acomoda y se dibuja una sola vez
 
 	return UI
 end
