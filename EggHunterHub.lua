@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.34 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.35 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,13 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.35 (que ningún bot se pierda el reinicio):
+    · Verificación al reiniciar: antes de decidir si salta, comprueba que los huevos viejos ya se fueron y que los
+      nuevos ya cargaron todos (H.checkNewEggs). Antes podía mirar los del ciclo anterior e irse sin avisar.
+      Los nuevos se avisan desde el segundo 6; los que siguen siendo los de antes, no.
+    · Si un aviso falla por saturación o por la red se reintenta en segundos, no a los 60 o 300 s.
+    · Le cuenta al Worker (v13.12+) qué vio en su primer escaneo del ciclo, para el panel de bots.
 
   NOVEDADES v7.34 (dos Roblox en el mismo teléfono):
     · Cada cuenta deja además su latido en SU archivo (EggHunterHub_beat_<ID>.json) y lee su propio aviso de la
@@ -21,7 +28,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.34"
+local SELF_VERSION = "7.35"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -227,6 +234,9 @@ C.REVALIDATE_TIMEOUT = 6
 C.NOTIFY_MIN_REMAINING = 60    -- v7.4: 25 -> 60. Con menos de un minuto para la renovacion NO se avisa nada:
                                -- una tarjeta que vive 30 s no le sirve a nadie, solo ensucia el radar.
 C.NOTIFY_RENEW_SETTLE = 6
+C.VERIFY_SCAN_SECONDS = 1      -- v7.35: ritmo de escaneo mientras verifica que ya cargaron los huevos nuevos
+C.SEND_TRIES = 3               -- v7.35: intentos por aviso si el Worker está saturado o no responde
+C.SEND_RETRY_BLOCK = 10        -- v7.35: si aun así falla, espera esto antes de volver a avisar (antes 60 o 300 s)
 -- (v7.33) ÚLTIMO SALTO (pedido de Daniel). El bot deja de buscar en el segundo C.SEARCH_WINDOW (235, o sea 65 s
 -- antes del reinicio). Si se quedaba en un servidor que ACABABA DE AVISAR, le ocupaba un lugar al jugador que
 -- llegaba por el aviso. Ahora, si avisó algo en su servidor, hace un último salto a otro y se queda ahí callado:
@@ -318,7 +328,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.34"
+C.VERSION = "7.35"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -1538,6 +1548,50 @@ local function pullEggsRaw(timeout)
 	return buildList(data.Records or data.records or data)
 end
 
+-- (v7.35) VERIFICACIÓN AL REINICIAR: ¿ya están aquí TODOS los huevos nuevos?
+-- Se da por buena cuando la mayoría ya no son los del ciclo anterior y además dejaron de aparecer más (dos escaneos
+-- seguidos, con VERIFY_SCAN_SECONDS entre uno y otro). Si no se logra, a los FILL_WAIT_MAX segundos del reinicio
+-- sigue de todos modos: nunca se queda atorado.
+function H.newEggKey(e)
+	return e.key .. "|" .. string.format("%.4f", e.scale)   -- con el tamaño: por si el juego repite los identificadores
+end
+function H.checkNewEggs(list)
+	local phase = cyclePhase()
+	if not phase then return end
+	local c = H.cycleStart(phase)
+	local r = H.renew
+	if not r or math.abs(r.c - c) > 2 then
+		r = { c = c, old = H.lastKeys, ok = false, new = 0 }
+		H.renew = r
+	end
+	if not r.ok then
+		local new = 0
+		for _, e in ipairs(list) do
+			if not (r.old and r.old[H.newEggKey(e)]) then new += 1 end
+		end
+		local renewed = #list > 0 and new >= #list * 0.5
+		local steady = new <= r.new and new >= C.DRY_MIN_EGGS
+		r.new = new
+		r.ok = phase >= C.FILL_WAIT_MAX or (phase >= C.NOTIFY_RENEW_SETTLE and renewed and steady)
+	end
+	if r.ok then
+		local keys = {}
+		for _, e in ipairs(list) do keys[H.newEggKey(e)] = true end
+		H.lastKeys = keys   -- los de este ciclo: en el próximo reinicio serán "los viejos"
+	end
+end
+function H.eggsReady()
+	local phase = cyclePhase()
+	if not phase or phase >= C.FILL_WAIT_MAX then return true end
+	local r = H.renew
+	return r ~= nil and r.ok and math.abs(r.c - H.cycleStart(phase)) <= 2
+end
+-- ¿Este huevo es del ciclo anterior? (solo se pregunta mientras se verifica)
+function H.isOldEgg(e)
+	local r = H.renew
+	return r ~= nil and not H.eggsReady() and r.old ~= nil and r.old[H.newEggKey(e)] == true
+end
+
 function pullEggs(timeout)
 	local waited = 0
 	while invoking and waited < timeout do
@@ -1562,6 +1616,7 @@ end
 
 function commitEggs(list)
 	pcall(trackChanges, list)
+	pcall(H.checkNewEggs, list)
 	if lastCount > 0 and #list > lastCount then lastGrowAt = os.clock() end
 	lastCount = #list
 	eggs = list
@@ -1739,6 +1794,16 @@ local function deliver(pending)
 
 		if #claimed > 0 then
 			local okSend, code, body = sendBatch(claimed)
+			-- (v7.35) Todos avisan en el mismo segundo del reinicio: si el Worker está ocupado se reintenta aquí mismo.
+			-- Clave mala o petición inválida (403/400) no se arreglan insistiendo.
+			local try = 1
+			while not okSend and try < C.SEND_TRIES and code ~= 403 and code ~= 400
+				and _G.EggHunterInstance == INSTANCE_ID and not cycleBlocksNotify() do
+				task.wait(try + math.random())
+				try += 1
+				okSend, code, body = sendBatch(claimed)
+			end
+			if H.start then H.start.f = not okSend and code or nil end
 			if not okSend then
 				-- Si falló (incluso sin respuesta) se libera para reintentar; el Worker deduplica
 				for _, e in ipairs(claimed) do sentUids[notifyKey(e)] = nil end
@@ -2037,7 +2102,23 @@ end
 
 local function isAutoNotifyCandidate(e)
 	return C.NOTIFY_RARITIES[e.rarity.name] and e.moneyRaw >= C.MIN_NOTIFY_VALUE
-		and areaAllowed(e) and isNotifiable(e) and not sentUids[notifyKey(e)]
+		and areaAllowed(e) and isNotifiable(e) and not sentUids[notifyKey(e)] and not H.isOldEgg(e)
+end
+
+-- (v7.35) Lo que vio este bot en su primer escaneo del ciclo con los huevos ya renovados. Lo muestra el panel.
+--   c = inicio del ciclo · s = segundo del escaneo · e = huevos · r = raros que se avisan · f = código si falló el envío
+function H.noteStart(list)
+	local phase = cyclePhase()
+	if not phase or phase < C.NOTIFY_RENEW_SETTLE or not H.eggsReady() then return end
+	local c = H.cycleStart(phase)
+	if H.start and math.abs(H.start.c - c) <= 2 then return end
+	local rares = 0
+	for _, e in ipairs(list) do
+		if C.NOTIFY_RARITIES[e.rarity.name] and e.moneyRaw >= C.MIN_NOTIFY_VALUE and areaAllowed(e) and isNotifiable(e) then
+			rares += 1
+		end
+	end
+	H.start = { c = c, s = math.floor(phase), e = #list, r = rares }
 end
 
 local warnedUnknownRarity = {}
@@ -2132,7 +2213,7 @@ local function notifyRadar(list)
 
 		local discardNote = (discarded or 0) > 0 and string.format(" • %d descartado(s): ya no disponibles", discarded) or ""
 		if failed then
-			local block = (failCode == 403 or failCode == 400 or failCode == 500) and 300 or 60
+			local block = (failCode == 403 or failCode == 400) and 300 or C.SEND_RETRY_BLOCK
 			radarBlockedUntil = os.clock() + block
 			warn("[EggHunter] aviso automático falló:", failCode, failBody)
 			setRadarStatus(string.format("Radar falló: %s • reintento en %ds", sendErrorText(failCode), block), block)
@@ -2222,6 +2303,7 @@ local function loadEggs(manual)
 		pcall(refreshSubtitle)
 
 		if list then
+			pcall(H.noteStart, list)
 			local okN, errN = pcall(notifyRadar, list)
 			if not okN then warn("[EggHunter] error en avisos:", errN) end
 		end
@@ -2505,6 +2587,7 @@ local function fetchServersFromWorker()
 			maxPlaying = C.MAX_PLAYERS_HARD,
 			pick = C.WORKER_PICK,
 			jobId = game.JobId,
+			start = H.start,   -- v7.35
 			visited = visited,
 			bad = bad,
 			prefs = {
@@ -3181,10 +3264,16 @@ local function huntTick()
 	end
 
 	local rareHere = hasRareHere()
+	-- (v7.35) Recién reiniciado: hasta verificar que ya cargaron todos los huevos nuevos no se decide nada. Antes un
+	-- escaneo del segundo 0 a 5 todavía traía los del ciclo anterior y el bot se iba sin mirar los nuevos.
+	local verifying = phase ~= nil and (not H.eggsReady() or phase - (os.clock() - lastScan.at) < C.NOTIFY_RENEW_SETTLE)
+	if verifying then rareConfirmCount, dryCount = 0, 0 end
 	if scanRevision ~= confirmedScanRevision then
 		confirmedScanRevision = scanRevision
 		local fresh = scannedOnce and (os.clock() - lastScan.at) < 25
-		if fresh and rareHere then
+		if verifying then
+			fresh = false
+		elseif fresh and rareHere then
 			rareConfirmCount += 1
 			dryCount = 0
 		else
@@ -3250,6 +3339,10 @@ local function huntTick()
 		local shown = math.ceil(remain / C.REST_UI_STEP) * C.REST_UI_STEP
 		setHop(string.format(foundCycle and "Descansando: nuevos huevos en %ds"
 			or "Sin raros este ciclo: espero el reinicio en %ds", shown), THEME.Gold)
+
+	elseif verifying then
+		hopAt, hopCap = nil, nil
+		setHop(string.format("Verificando huevos nuevos: %d/%d", H.renew and H.renew.new or 0, C.EXPECTED_EGGS), THEME.Cyan)
 
 	elseif rareConfirmed or dryConfirmed then
 		local filling, fillN = fillStatus()
@@ -3371,6 +3464,8 @@ task.spawn(function()
 		local okPh, ph = pcall(cyclePhase)
 		if okPh and ph then
 			local toOpen = (C.NOTIFY_RENEW_SETTLE - ph) % C.CYCLE_SECONDS
+			-- (v7.35) mientras verifica los huevos nuevos escanea más seguido
+			if ph < C.FILL_WAIT_MAX and not H.eggsReady() then wait = math.min(wait, C.VERIFY_SCAN_SECONDS) end
 			if toOpen < wait then wait = math.max(0.3, toOpen + 0.1 + math.random() * 0.4) end
 		end
 		task.wait(wait)
@@ -3441,6 +3536,7 @@ local function sendHeartbeat()
 			autoHop = state.autoHop == true,
 			eggs = #eggs,
 			version = C.VERSION,
+			start = H.start,   -- v7.35
 		}),
 	}, 10)
 	if not res then return false, 0 end
