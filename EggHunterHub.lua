@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.35 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.36 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,12 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.36 (verificar rápido y saltar, pedido de Daniel):
+    · Al reiniciar escanea cada 0.6 s y, en cuanto ve que ya están todos los huevos nuevos, decide. Ya no espera al
+      segundo 6: si no hay raros salta a los 2-4 s. Tope: 10 s (antes 18), salvo que todavía estén entrando huevos.
+    · Los avisos salen desde el segundo 5 (antes 6 y con otra espera de 1.2 s) y el salto sale 1-2 s después.
+    · Sin servidores libres vuelve a preguntar a los 6 s (antes 10).
 
   NOVEDADES v7.35 (que ningún bot se pierda el reinicio):
     · Verificación al reiniciar: antes de decidir si salta, comprueba que los huevos viejos ya se fueron y que los
@@ -28,7 +34,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.35"
+local SELF_VERSION = "7.36"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -233,8 +239,9 @@ C.REVALIDATE_SETTLE = 1.2
 C.REVALIDATE_TIMEOUT = 6
 C.NOTIFY_MIN_REMAINING = 60    -- v7.4: 25 -> 60. Con menos de un minuto para la renovacion NO se avisa nada:
                                -- una tarjeta que vive 30 s no le sirve a nadie, solo ensucia el radar.
-C.NOTIFY_RENEW_SETTLE = 6
-C.VERIFY_SCAN_SECONDS = 1      -- v7.35: ritmo de escaneo mientras verifica que ya cargaron los huevos nuevos
+C.NOTIFY_RENEW_SETTLE = 5   -- v7.36: 6 -> 5. No bajarlo de 5: el Worker toma como repetido lo que llegue antes del segundo 4
+C.VERIFY_SCAN_SECONDS = 0.6   -- v7.36: 1 -> 0.6 · v7.35: ritmo de escaneo mientras verifica que ya cargaron los huevos nuevos
+C.VERIFY_MAX = 18   -- v7.36: tope absoluto de la verificación
 C.SEND_TRIES = 3               -- v7.35: intentos por aviso si el Worker está saturado o no responde
 C.SEND_RETRY_BLOCK = 10        -- v7.35: si aun así falla, espera esto antes de volver a avisar (antes 60 o 300 s)
 -- (v7.33) ÚLTIMO SALTO (pedido de Daniel). El bot deja de buscar en el segundo C.SEARCH_WINDOW (235, o sea 65 s
@@ -253,13 +260,13 @@ C.NOTIFY_HOP_GRACE = 10        -- v7.33: 6 -> 10 · lo máximo que espera a que 
 -- Espera a que el servidor se llene tras una renovación
 C.EXPECTED_EGGS = 70
 C.FILL_RATIO = 0.85
-C.FILL_WAIT_MAX = 18   -- v7.13: 30 -> 18 · debe ser bastante menor que SEARCH_WINDOW
+C.FILL_WAIT_MAX = 10   -- v7.36: 18 -> 10 · v7.13: 30 -> 18 · debe ser bastante menor que SEARCH_WINDOW
 C.FILL_STABLE_SECONDS = 4  -- v7.13: 8 -> 4 · gracia tras la renovacion ANTES de dar por llena la sala
 
 -- Salto de servidor (Optimizado Multi-Bot)
 C.SCRIPT_URL = "https://raw.githubusercontent.com/X-Force-Egg/EggScaner/main/EggHunterHub.lua"
-C.HOP_DELAY_SECONDS = 2        -- v7.6: 4 -> 2 (el aviso ya sale al momento, no hay que esperarle)
-C.HOP_JITTER = 1.5
+C.HOP_DELAY_SECONDS = 1   -- v7.36: 2 -> 1 · v7.6: 4 -> 2 (el aviso ya sale al momento, no hay que esperarle)
+C.HOP_JITTER = 1   -- v7.36: 1.5 -> 1
 C.SCAN_TIMEOUT = 25
 -- (v7.13) PRIORIDAD 1-3 JUGADORES. Antes era 2-5 preferido y hasta 7 aceptado.
 -- Menos gente = menos competencia por los huevos raros y menos carga del servidor al escanear.
@@ -328,7 +335,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.35"
+C.VERSION = "7.36"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -347,7 +354,7 @@ C.WORKER_MIN_GAP = 3           -- segundos mínimos entre dos de esas consultas 
 -- el bot saltaba igual a uno ya reservado: servidor ya revisado, con otro bot dentro, más lleno y con
 -- "error 772". Ahora se queda quieto y vuelve a preguntar en unos segundos (las listas nuevas traen libres).
 C.WAIT_WHEN_ALL_TAKEN = true
-C.ALL_TAKEN_WAIT = 10          -- segundos entre preguntas mientras no hay libres
+C.ALL_TAKEN_WAIT = 6   -- v7.36: 10 -> 6 · segundos entre preguntas mientras no hay libres
 C.ALL_TAKEN_MAX_WAITS = 30     -- v7.33: 12 -> 30 · tope de esperas (~un ciclo). Con 12, si ya estaba todo revisado, el
                                -- bot acababa saltando a un servidor donde ya había otro bot.
 -- (v7.18) Al descansar el bot se queda en su servidor y lo vuelve a revisar cuando renuevan los huevos.
@@ -1549,9 +1556,10 @@ local function pullEggsRaw(timeout)
 end
 
 -- (v7.35) VERIFICACIÓN AL REINICIAR: ¿ya están aquí TODOS los huevos nuevos?
--- Se da por buena cuando la mayoría ya no son los del ciclo anterior y además dejaron de aparecer más (dos escaneos
--- seguidos, con VERIFY_SCAN_SECONDS entre uno y otro). Si no se logra, a los FILL_WAIT_MAX segundos del reinicio
--- sigue de todos modos: nunca se queda atorado.
+-- Se da por buena en cuanto la mayoría ya no son los del ciclo anterior y dejaron de aparecer más. (v7.36) Cuántos
+-- escaneos seguidos iguales pide depende de cuántos hay: tantos como en el ciclo pasado = 1, casi (FILL_RATIO) = 2,
+-- menos = 4. Si no se logra, a los FILL_WAIT_MAX segundos sigue de todos modos; solo si en ese momento todavía están
+-- entrando huevos espera a que acaben, como mucho hasta VERIFY_MAX. Nunca se queda atorado.
 function H.newEggKey(e)
 	return e.key .. "|" .. string.format("%.4f", e.scale)   -- con el tamaño: por si el juego repite los identificadores
 end
@@ -1561,7 +1569,7 @@ function H.checkNewEggs(list)
 	local c = H.cycleStart(phase)
 	local r = H.renew
 	if not r or math.abs(r.c - c) > 2 then
-		r = { c = c, old = H.lastKeys, ok = false, new = 0 }
+		r = { c = c, old = H.lastKeys, base = H.lastTotal or C.EXPECTED_EGGS, ok = false, new = 0, same = 0 }
 		H.renew = r
 	end
 	if not r.ok then
@@ -1570,19 +1578,24 @@ function H.checkNewEggs(list)
 			if not (r.old and r.old[H.newEggKey(e)]) then new += 1 end
 		end
 		local renewed = #list > 0 and new >= #list * 0.5
-		local steady = new <= r.new and new >= C.DRY_MIN_EGGS
+		local growing = r.new > 0 and new > r.new
+		r.same = (new <= r.new and new >= C.DRY_MIN_EGGS) and r.same + 1 or 0
 		r.new = new
-		r.ok = phase >= C.FILL_WAIT_MAX or (phase >= C.NOTIFY_RENEW_SETTLE and renewed and steady)
+		local need = new >= r.base and 1 or new >= r.base * C.FILL_RATIO and 2 or 4
+		-- si no vi los huevos de antes (acabo de llegar) no puedo saber si son nuevos: ahí sí se espera al segundo 5
+		r.ok = phase >= C.VERIFY_MAX or (phase >= C.FILL_WAIT_MAX and not growing)
+			or (renewed and r.same >= need and (r.old ~= nil or phase >= C.NOTIFY_RENEW_SETTLE))
 	end
 	if r.ok then
 		local keys = {}
 		for _, e in ipairs(list) do keys[H.newEggKey(e)] = true end
+		H.lastTotal = #list
 		H.lastKeys = keys   -- los de este ciclo: en el próximo reinicio serán "los viejos"
 	end
 end
 function H.eggsReady()
 	local phase = cyclePhase()
-	if not phase or phase >= C.FILL_WAIT_MAX then return true end
+	if not phase or phase >= C.VERIFY_MAX then return true end
 	local r = H.renew
 	return r ~= nil and r.ok and math.abs(r.c - H.cycleStart(phase)) <= 2
 end
@@ -1775,7 +1788,7 @@ local function deliver(pending)
 		-- Fuera de esa ventana se manda lo que se acaba de ver, que tiene segundos de antigüedad.
 		local valid, verr
 		local phNow = cyclePhase()
-		if phNow == nil or phNow < C.REVALIDATE_UNTIL then
+		if phNow == nil or (phNow < C.REVALIDATE_UNTIL and not H.eggsReady()) then   -- v7.36: ya verificado = sin otra espera
 			valid, verr = revalidate(candidates)
 			if not valid then return sent, false, 0, "", discarded, verr end
 			discarded += #candidates - #valid
@@ -2109,7 +2122,7 @@ end
 --   c = inicio del ciclo · s = segundo del escaneo · e = huevos · r = raros que se avisan · f = código si falló el envío
 function H.noteStart(list)
 	local phase = cyclePhase()
-	if not phase or phase < C.NOTIFY_RENEW_SETTLE or not H.eggsReady() then return end
+	if not phase or not H.eggsReady() then return end
 	local c = H.cycleStart(phase)
 	if H.start and math.abs(H.start.c - c) <= 2 then return end
 	local rares = 0
@@ -3191,6 +3204,7 @@ local function fillStatus()
 	-- del ciclo ganaba siempre, asi que aunque la sala ya tuviera los 70 huevos el bot se quedaba
 	-- quieto "Esperando huevos nuevos" y perdia los primeros segundos buenos de cada ciclo.
 	if n >= math.ceil(C.EXPECTED_EGGS * C.FILL_RATIO) then return false end
+	if phase and phase < C.FILL_WAIT_MAX and H.eggsReady() then return false end   -- v7.36: ya se verificó
 	if phase ~= nil and phase < C.FILL_STABLE_SECONDS then return true, n end
 	if phase then
 		-- Después de la renovación espera más tiempo
@@ -3266,7 +3280,7 @@ local function huntTick()
 	local rareHere = hasRareHere()
 	-- (v7.35) Recién reiniciado: hasta verificar que ya cargaron todos los huevos nuevos no se decide nada. Antes un
 	-- escaneo del segundo 0 a 5 todavía traía los del ciclo anterior y el bot se iba sin mirar los nuevos.
-	local verifying = phase ~= nil and (not H.eggsReady() or phase - (os.clock() - lastScan.at) < C.NOTIFY_RENEW_SETTLE)
+	local verifying = phase ~= nil and (not H.eggsReady() or phase < os.clock() - lastScan.at)
 	if verifying then rareConfirmCount, dryCount = 0, 0 end
 	if scanRevision ~= confirmedScanRevision then
 		confirmedScanRevision = scanRevision
@@ -3373,7 +3387,7 @@ local function huntTick()
 			end
 			hopCap = hopCap or (hopAt + C.NOTIFY_HOP_GRACE)
 			if rareConfirmed and (sending or isLoading or hasPendingNotify()) then
-				hopAt = math.min(math.max(hopAt, os.clock() + 2), hopCap)
+				hopAt = math.min(math.max(hopAt, os.clock() + 1), hopCap)
 			end
 
 			local left = math.ceil(hopAt - os.clock())
@@ -3463,9 +3477,12 @@ task.spawn(function()
 		-- a la vez. El pellizco al azar evita que los 50 golpeen al Worker en el mismo milisegundo.
 		local okPh, ph = pcall(cyclePhase)
 		if okPh and ph then
+			-- (v7.36) y tampoco pasado el reinicio: ahí empieza la verificación
+			local toStart = C.CYCLE_SECONDS - ph + 0.3
+			if toStart < wait then wait = toStart + math.random() * 0.3 end
 			local toOpen = (C.NOTIFY_RENEW_SETTLE - ph) % C.CYCLE_SECONDS
 			-- (v7.35) mientras verifica los huevos nuevos escanea más seguido
-			if ph < C.FILL_WAIT_MAX and not H.eggsReady() then wait = math.min(wait, C.VERIFY_SCAN_SECONDS) end
+			if ph < C.VERIFY_MAX and not H.eggsReady() then wait = math.min(wait, C.VERIFY_SCAN_SECONDS) end
 			if toOpen < wait then wait = math.max(0.3, toOpen + 0.1 + math.random() * 0.4) end
 		end
 		task.wait(wait)
