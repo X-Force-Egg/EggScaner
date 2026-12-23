@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.33 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.34 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -9,13 +9,19 @@
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
 
+  NOVEDADES v7.34 (dos Roblox en el mismo teléfono):
+    · Cada cuenta deja además su latido en SU archivo (EggHunterHub_beat_<ID>.json) y lee su propio aviso de la
+      app (EggHunterHub_app_<ID>.json). Antes dos cuentas en el mismo teléfono escribían el mismo archivo.
+      El archivo de siempre se sigue escribiendo: con un solo Roblox todo queda igual.
+    · El latido lleva el código del cartel de desconexión, para que la app reinicie sin esperar minutos.
+
   PRECIOS EN CALIENTE (v6.2): sube precios.lua a GitHub y en máximo ~5 min (C.PRICE_CHECK_SECONDS) todos los bots
   lo aplican sin reiniciar ni esperar a saltar de servidor.
 ]]
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.33"
+local SELF_VERSION = "7.34"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -312,7 +318,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.33"
+C.VERSION = "7.34"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -346,11 +352,13 @@ C.HEARTBEAT_SECONDS = 150      -- el Worker puede cambiarlo; esto es solo el val
 -- no usa internet ni gasta peticiones del Worker.
 C.LOCAL_BRIDGE = true
 C.BEAT_FILE = "EggHunterHub_beat.json" -- debe ser el mismo nombre que LocalBridge.BEAT_FILE en la app
+C.BEAT_FILE_BOT = "EggHunterHub_beat_" .. BOT_ID .. ".json"  -- v7.34: uno por cuenta (dos Roblox a la vez)
 C.LOCAL_BEAT_SECONDS = 20
 -- Fase B (v6.1): la app escribe EggHunterHub_app.json. Mientras diga relay = true, traiga MI botId
 -- y sea reciente, la app le reporta mi estado al Worker y yo NO gasto latidos.
 -- Si el aviso falta, es de otro bot o se pone viejo (app detenida, sin internet), vuelvo a latir solo.
 C.APP_FILE = "EggHunterHub_app.json"   -- debe ser el mismo nombre que LocalBridge.APP_FILE en la app
+C.APP_FILE_BOT = "EggHunterHub_app_" .. BOT_ID .. ".json"   -- v7.34: aviso solo para esta cuenta
 C.APP_FRESH_SECONDS = 150              -- la app lo reescribe cada ~45 s; más viejo que esto = no cuenta
 C.APP_CHECK_SECONDS = 20               -- mientras la app reporta por mí, reviso el aviso cada tanto
 C.TRUST_APP = true                     -- false = ignorar a la app y latir siempre al Worker (como v6.0)
@@ -3379,11 +3387,11 @@ end)
 H.appSeen = false   -- ¿pude leer el aviso alguna vez? (si no, Delta no ve archivos de otra app)
 H.relay = false     -- ¿la app reporta por mí ahora mismo?
 
-function H.appRelaying()
-	if not C.TRUST_APP or not C.LOCAL_BRIDGE or not canFile then return false end
+-- v7.34: ¿ese archivo de aviso dice que la app reporta por mí?
+function H.appSays(file)
 	local okA, data = pcall(function()
-		if not isfile(C.APP_FILE) then return nil end
-		return HttpService:JSONDecode(readfile(C.APP_FILE))
+		if not isfile(file) then return nil end
+		return HttpService:JSONDecode(readfile(file))
 	end)
 	if not okA or type(data) ~= "table" then return false end
 	H.appSeen = true
@@ -3393,6 +3401,19 @@ function H.appRelaying()
 	if age > C.APP_FRESH_SECONDS or age < -120 then return false end
 	if tostring(data.botId or "") ~= BOT_ID then return false end
 	return data.relay == true
+end
+
+function H.appRelaying()
+	if not C.TRUST_APP or not C.LOCAL_BRIDGE or not canFile then return false end
+	return H.appSays(C.APP_FILE_BOT) or H.appSays(C.APP_FILE)
+end
+
+-- v7.34: código del cartel de desconexión (279, 277, 267...); 0 si no hay.
+-- Los de teleport (768-775) no cuentan: de esos se recupera el bot solo.
+function H.disconnectCode()
+	local okC, code = pcall(function() return GuiService:GetErrorCode().Value end)
+	if okC and type(code) == "number" and code >= 256 and code < 768 then return code end
+	return 0
 end
 
 --==================================================
@@ -3501,7 +3522,7 @@ if C.LOCAL_BRIDGE and canFile then
 			seq += 1
 			if not H.appSeen then pcall(H.appRelaying) end -- solo para saber si veo el aviso de la app
 			pcall(function()
-				writefile(C.BEAT_FILE, HttpService:JSONEncode({
+				local beat = HttpService:JSONEncode({
 					t = os.time(),
 					seq = seq,
 					key = C.RELAY_KEY,
@@ -3518,7 +3539,10 @@ if C.LOCAL_BRIDGE and canFile then
 					version = C.VERSION,
 					appSeen = H.appSeen,  -- ¿el bot puede leer el aviso de la app?
 					relay = H.relay,      -- ¿el bot dejó de latirle al Worker porque la app lo hace?
-				}))
+					err = H.disconnectCode(), -- v7.34
+				})
+				pcall(writefile, C.BEAT_FILE_BOT, beat)
+				writefile(C.BEAT_FILE, beat)
 			end)
 			task.wait(C.LOCAL_BEAT_SECONDS)
 		end
