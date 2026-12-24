@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.42 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.43 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,10 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.43 (un salto de búsqueda más, pedido de Daniel; va con el Worker v13.20):
+    · El último salto de búsqueda sale en el segundo 232 (antes 212) y lo que encuentre se avisa y se cuenta hasta que faltan
+      unos 40 s. Después, el último salto de siempre: sin avisar ni sumar nada, a esperar el reinicio.
 
   NOVEDADES v7.42 (salto siempre encendido, pedido de Daniel):
     · El salto automático viene encendido. Los bots que lo tenían apagado lo encienden solos al tomar esta versión.
@@ -57,7 +61,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.42"
+local SELF_VERSION = "7.43"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -260,15 +264,16 @@ C.REVALIDATE_UNTIL = 8         -- v7.13: 10 -> 8 (los avisos abren en el segundo
                                -- Ponlo en 300 si alguna vez quieres volver a revalidar siempre.
 C.REVALIDATE_SETTLE = 1.2
 C.REVALIDATE_TIMEOUT = 6
-C.NOTIFY_MIN_REMAINING = 63    -- v7.40: 60 -> 63 · v7.4: 25 -> 60. Con menos de un minuto para la renovacion NO se avisa nada:
-                               -- una tarjeta que vive 30 s no le sirve a nadie, solo ensucia el radar.
+C.NOTIFY_MIN_REMAINING = 42    -- v7.43: 63 -> 42 (pedido de Daniel). Con menos que esto para la renovación NO se avisa nada.
+                               -- El Worker cierra a los 38 s (CIERRE_MS): los 4 s de más son para que el aviso alcance a llegar.
+C.CLOSE_REMAINING = 38         -- v7.43: igual que CIERRE_MS del Worker: desde aquí ya no cuenta servidores
 C.NOTIFY_RENEW_SETTLE = 5   -- v7.36: 6 -> 5. No bajarlo de 5: el Worker toma como repetido lo que llegue antes del segundo 4
 C.VERIFY_SCAN_SECONDS = 0.6   -- v7.36: 1 -> 0.6 · v7.35: ritmo de escaneo mientras verifica que ya cargaron los huevos nuevos
 C.HATCH_SECONDS = 5   -- v7.37: lo que tardan en terminar de salir los huevos desde que aparecen los primeros nuevos
 C.VERIFY_MAX = 18   -- v7.36: tope absoluto de la verificación
 C.SEND_TRIES = 3               -- v7.35: intentos por aviso si el Worker está saturado o no responde
 C.SEND_RETRY_BLOCK = 3         -- v7.38: 10 -> 3 (tiene que caber en NOTIFY_HOP_GRACE) · v7.35: si aun así falla, espera esto antes de volver a avisar
--- (v7.33) ÚLTIMO SALTO (pedido de Daniel). El bot deja de buscar en el segundo C.SEARCH_WINDOW (212, o sea 88 s
+-- (v7.33) ÚLTIMO SALTO (pedido de Daniel). El bot deja de buscar en el segundo C.SEARCH_WINDOW (232, o sea 68 s
 -- antes del reinicio). Si se quedaba en un servidor que ACABABA DE AVISAR, le ocupaba un lugar al jugador que
 -- llegaba por el aviso. Ahora, si avisó algo en su servidor, hace un último salto a otro y se queda ahí callado:
 -- no avisa nada de lo que vea. Cuando renuevan los huevos avisa lo nuevo y sigue saltando como siempre.
@@ -359,7 +364,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1       -- v7.39: 1.5 -> 1 · v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.42"
+C.VERSION = "7.43"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -429,10 +434,10 @@ C.CYCLE_SECONDS = 300
 -- como 300 + t - S; con 190-247 sale S = 116 s y una oleada real de t = 6 a 63 s, que es exactamente lo correcto.
 -- v7.9 lo devuelve a 0. NO LO SUBAS mirando el texto "oleada" si el contador de la pagina no esta en +0.0 s.
 C.CYCLE_OFFSET = 0
-C.SEARCH_WINDOW = 212   -- v7.40: 235 -> 212 (lo que tarda un salto cabe antes del último minuto) · v7.4: vuelve a 235. Subirlo a 265 fue un error mio: los bots seguian saltando y
+C.SEARCH_WINDOW = 232   -- v7.43: 212 -> 232 (un salto más: llega y avisa antes de que falten 40 s) · v7.40: 235 -> 212 (lo que tarda un salto cabe antes del último minuto) · v7.4: vuelve a 235. Subirlo a 265 fue un error mio: los bots seguian saltando y
                         -- avisaban criaturas que morian en 35 s. Con 235 dejan de buscar a los 3:55 y les
                         -- sobra tiempo para estar quietos y listos cuando el juego renueva los huevos.
-C.QUICK_WINDOW = 212    -- v7.40: 235 -> 212 · v7.5: 60 -> 235 (igual que SEARCH_WINDOW). Antes, el bot que no veía un raro en el
+C.QUICK_WINDOW = 232    -- v7.43: 212 -> 232 · v7.40: 235 -> 212 · v7.5: 60 -> 235 (igual que SEARCH_WINDOW). Antes, el bot que no veía un raro en el
                         -- primer minuto se quedaba PARADO los 4 minutos restantes. Los huevos no cambian hasta
                         -- la renovación, pero los OTROS servidores tienen huevos distintos: seguir saltando sí
                         -- encuentra. Si gastan mucha batería o salen errores de teleport, bájalo otra vez.
@@ -3869,8 +3874,8 @@ if heartbeatOn then
 		-- (v7.39) el primer latido sale en cuanto se escanea este servidor (así el contador sube al momento); si tarda, a los 6 s
 		local since = os.clock()
 		while not H.beatNow and os.clock() - since < 6 do task.wait(0.2) end
-		-- (v7.41) en el servidor del último salto, callado hasta el último minuto: un latido antes lo sumaría al contador
-		while H.onLastServer() and (cyclePhase() or C.CYCLE_SECONDS) < C.CYCLE_SECONDS - 60 do task.wait(0.5) end
+		-- (v7.41) en el servidor del último salto, callado hasta que el Worker cierra el ciclo: un latido antes lo sumaría al contador
+		while H.onLastServer() and (cyclePhase() or C.CYCLE_SECONDS) < C.CYCLE_SECONDS - C.CLOSE_REMAINING + 1 do task.wait(0.5) end
 		local fails = 0
 		while UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
 			-- Fase B: si la app ya le reporta mi estado al Worker, no gasto un latido
