@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.37 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.38 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,11 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.38 (que un aviso fallido no se pierda):
+    · Si el Worker no respondía en los 3 intentos, el bot daba el raro por perdido y saltaba. Ahora vuelve a intentarlo a los
+      3 s antes de saltar. El tope de espera es el mismo de siempre (C.NOTIFY_HOP_GRACE, 10 s).
+    · Mariposas: se lee completa la lista de eventos que corren (antes se tiraba la segunda parte de la respuesta).
 
   NOVEDADES v7.37 (noche + 5 segundos, dato de Daniel):
     · En el cambio hay unos 8 s de noche (sin huevos) y luego los nuevos terminan de salir en unos 5 s. El bot detecta cuándo
@@ -40,7 +45,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.37"
+local SELF_VERSION = "7.38"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -250,7 +255,7 @@ C.VERIFY_SCAN_SECONDS = 0.6   -- v7.36: 1 -> 0.6 · v7.35: ritmo de escaneo mien
 C.HATCH_SECONDS = 5   -- v7.37: lo que tardan en terminar de salir los huevos desde que aparecen los primeros nuevos
 C.VERIFY_MAX = 18   -- v7.36: tope absoluto de la verificación
 C.SEND_TRIES = 3               -- v7.35: intentos por aviso si el Worker está saturado o no responde
-C.SEND_RETRY_BLOCK = 10        -- v7.35: si aun así falla, espera esto antes de volver a avisar (antes 60 o 300 s)
+C.SEND_RETRY_BLOCK = 3         -- v7.38: 10 -> 3 (tiene que caber en NOTIFY_HOP_GRACE) · v7.35: si aun así falla, espera esto antes de volver a avisar
 -- (v7.33) ÚLTIMO SALTO (pedido de Daniel). El bot deja de buscar en el segundo C.SEARCH_WINDOW (235, o sea 65 s
 -- antes del reinicio). Si se quedaba en un servidor que ACABABA DE AVISAR, le ocupaba un lugar al jugador que
 -- llegaba por el aviso. Ahora, si avisó algo en su servidor, hace un último salto a otro y se queda ahí callado:
@@ -342,7 +347,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1.5     -- v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.37"
+C.VERSION = "7.38"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -1981,11 +1986,16 @@ function H.checkRunningEvents()
 	if not okN or not net then return end
 	local rf = net:FindFirstChild("RF/LiveEvents/FetchRunning")
 	if not rf or not rf:IsA("RemoteFunction") then return end
-	local done, ok, a, b = runWithTimeout(8, function() return rf:InvokeServer() end)
+	-- v7.38: runWithTimeout solo devuelve un valor; se juntan los dos por si el juego responde (ok, lista)
+	local done, ok, res = runWithTimeout(8, function() return { rf:InvokeServer() } end)
 	if not done or not ok then return end
-	if mentionsBloom(a) or mentionsBloom(b) then
-		H.evLog("LiveEvents/FetchRunning", { a, b })
-		pcall(H.onBloom, "lista de eventos", findEnd(a) or findEnd(b))
+	local a, b = res[1], res[2]
+	if not mentionsBloom(a) and not mentionsBloom(b) then return end
+	H.evLog("LiveEvents/FetchRunning", { a, b })
+	-- la segunda parte solo cuenta si dice cuándo se acaba y todavía no pasa: podría ser una lista de los próximos eventos
+	local t, fin = serverClock(), findEnd(b)
+	if mentionsBloom(a) or (fin and fin > t and fin < t + 900) then
+		pcall(H.onBloom, "lista de eventos", findEnd(a) or fin)
 	end
 end
 
@@ -2242,6 +2252,7 @@ local function notifyRadar(list)
 		if failed then
 			local block = (failCode == 403 or failCode == 400) and 300 or C.SEND_RETRY_BLOCK
 			radarBlockedUntil = os.clock() + block
+			H.radarRejected = block == 300   -- v7.38: clave o petición mala: insistir no sirve, no se espera por el aviso
 			warn("[EggHunter] aviso automático falló:", failCode, failBody)
 			setRadarStatus(string.format("Radar falló: %s • reintento en %ds", sendErrorText(failCode), block), block)
 		elseif verr then
@@ -3187,7 +3198,7 @@ end
 
 local function hasPendingNotify()
 	if not C.RELAY_CONFIGURED or not httpRequest then return false end
-	if os.clock() < radarBlockedUntil then return false end
+	if H.radarRejected and os.clock() < radarBlockedUntil then return false end   -- v7.38: tras un fallo pasajero el aviso sigue pendiente
 	if cycleBlocksNotify() then return false end
 	for _, e in ipairs(eggs) do
 		if isAutoNotifyCandidate(e) then return true end
