@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.41 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.42 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,11 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.42 (salto siempre encendido, pedido de Daniel):
+    · El salto automático viene encendido. Los bots que lo tenían apagado lo encienden solos al tomar esta versión.
+    · Un error, un archivo de estado dañado o una cuenta nueva ya no lo dejan apagado. Solo se apaga con el botón, y así se
+      queda en los saltos y reinicios siguientes hasta que se vuelva a encender con el botón.
 
   NOVEDADES v7.41:
     · El último salto (el que deja libre el servidor avisado) nunca sube el contador: ese servidor no se reporta como escaneado
@@ -52,7 +57,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.41"
+local SELF_VERSION = "7.42"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -354,7 +359,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1       -- v7.39: 1.5 -> 1 · v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.41"
+C.VERSION = "7.42"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -784,7 +789,7 @@ local function ensureQueued()
 end
 
 -- Lee el estado de esta cuenta. Si el JSON está dañado (corte al teletransportar) rescata lo básico
--- en vez de arrancar con el salto automático apagado.
+-- (solo "hopOff" apaga el salto automático: ver loadState).
 function H.readState()
 	if not canFile then return nil end
 	local okR, raw = pcall(function() return isfile(C.SAVE_FILE) and readfile(C.SAVE_FILE) or nil end)
@@ -792,7 +797,7 @@ function H.readState()
 	local okJ, d = pcall(function() return HttpService:JSONDecode(raw) end)
 	if okJ and type(d) == "table" then return d end
 	return {
-		autoHop = raw:find('"autoHop"%s*:%s*true') ~= nil,
+		hopOff = raw:find('"hopOff"%s*:%s*true') ~= nil,
 		placeId = tonumber(raw:match('"placeId"%s*:%s*(%d+)')),
 	}
 end
@@ -1326,7 +1331,7 @@ bootCleanup = function()
 end
 
 local scannedOnce = false
-local state = { autoHop = false, visited = {}, bad = {} }
+local state = { autoHop = true, visited = {}, bad = {} }
 local cycleSamples = {}
 local saveState, pullEggs, commitEggs, cyclePhase
 
@@ -2605,7 +2610,10 @@ local function loadState()
 			do
 				local d = H.readState()
 				if type(d) == "table" then
-					state.autoHop = d.autoHop == true
+					-- (v7.42) Solo lo apaga el botón, que deja "hopOff". El "autoHop" de versiones anteriores no cuenta:
+					-- ahí un archivo dañado o perdido también quedaba guardado como apagado.
+					state.hopOff = d.hopOff == true or nil
+					state.autoHop = not state.hopOff
 					local sameCycle = d.cycleSeconds == C.CYCLE_SECONDS and not C.CYCLE_RESET
 					if type(d.cycleOffset) == "number" and sameCycle then
 						state.cycleOffset = d.cycleOffset
@@ -3533,6 +3541,10 @@ local function huntTick()
 	end
 	botMode, restMode = "hunting", false
 
+	-- (v7.42) Como el salto viene encendido, una cuenta nueva no salta hasta comprobar que está en el juego de huevos
+	local knowsGame = snapshotRemote ~= nil or state.placeId == game.PlaceId or C.PLACE_ID == game.PlaceId
+	if not knowsGame then return end
+
 	-- Red de seguridad: nunca se queda más de MAX_STAY_SECONDS en el mismo servidor, pase lo que pase
 	if os.clock() - huntStartedAt > C.MAX_STAY_SECONDS then
 		hopAt, hopCap = nil, nil
@@ -3552,8 +3564,7 @@ local function huntTick()
 		and (os.clock() - huntStartedAt) < math.min(C.CALIBRATION_TIMEOUT, C.CALIBRATION_MAX_STAY)
 
 	-- Vigilante: servidor sin respuesta (no escanea nada bien en mucho rato) = salto
-	local knowsGame = snapshotRemote ~= nil or state.placeId == game.PlaceId or C.PLACE_ID == game.PlaceId
-	if knowsGame and autoRefresh and os.clock() - math.max(lastScan.at, huntStartedAt, H.resumedAt or 0) > C.STUCK_HOP_SECONDS then
+	if autoRefresh and os.clock() - math.max(lastScan.at, huntStartedAt, H.resumedAt or 0) > C.STUCK_HOP_SECONDS then
 		hopAt, hopCap = nil, nil
 		setHop("Servidor sin respuesta • saltando", THEME.Warn)
 		print("[EggHunter] Salto: sin escaneos buenos en " .. C.STUCK_HOP_SECONDS .. "s")
@@ -3738,7 +3749,8 @@ UI.onAuto = function()
 end
 UI.onAutoHop = function()
 	state.autoHop = not state.autoHop
-	saveState()
+	state.hopOff = not state.autoHop or nil
+	saveState(true)   -- v7.42: de inmediato, para que no se pierda si el bot se cierra enseguida
 	if state.autoHop then
 		huntStartedAt = os.clock() -- si llevaba rato aquí, no salta de golpe
 	elseif hopping and hopStage == "pick" then
@@ -3985,7 +3997,7 @@ task.delay(0.25, loadEggs)  -- v7.13: 0.5 -> 0.25, se escanea apenas llega
 -- así el primer salto no tiene que esperar a Roblox.
 -- v7.33: 1.5 -> 0.3 s, y solo si todavía se va a saltar en este ciclo (al llegar a descansar, esa reserva
 -- caducaba sin usarse y le quitaba un servidor libre a otro bot).
-if state.autoHop and (cyclePhase() or 0) < C.SEARCH_WINDOW then task.delay(0.3, prefetchList) end
+if state.autoHop and state.placeId == game.PlaceId and (cyclePhase() or 0) < C.SEARCH_WINDOW then task.delay(0.3, prefetchList) end
 
 if SELF_VERSION ~= C.VERSION then
 	__log("AVISO: SELF_VERSION (" .. tostring(SELF_VERSION) .. ") no coincide con C.VERSION ("
