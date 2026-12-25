@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.44 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.45 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,16 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.45 (saltos más rápidos; medido con 230 bots simulados contra el Worker v13.34):
+    · Con un raro el bot tardaba 4.4 s en irse después de verlo: cada escaneo en curso le aplazaba el salto otro segundo, aunque el
+      aviso ya estuviera entregado. Ahora solo espera a que el aviso salga: 1 s.
+    · Al llegar escanea en cuanto el juego está listo, y decide cada 0.25 s mientras busca (antes 0.5).
+    · Un aviso sin respuesta se reintenta a los 6 s (antes 12).
+    · El registro (EggHunterHub_boot.log) agrega líneas en vez de volver a escribir el archivo entero, y ya no anota como «NO avisé»
+      los raros que sí avisó.
+    · Si autoexec y workspace tienen la misma versión, el script se carga una sola vez.
+    · Varias cuentas en un aparato: los precios nuevos se aplican en todas, no solo en la que los bajó.
 
   NOVEDADES v7.44 (mariposas falsas, reporte de Daniel):
     · Solo se avisan las mariposas si el propio juego dice que el evento está activo en este servidor (Event_ButterflyBloom) y
@@ -60,13 +70,13 @@
     · Los avisos salen desde el segundo 5 (antes 6 y con otra espera de 1.2 s) y el salto sale 1-2 s después.
     · Sin servidores libres vuelve a preguntar a los 6 s (antes 10).
 
-  PRECIOS EN CALIENTE (v6.2): sube precios.lua a GitHub y en máximo ~5 min (C.PRICE_CHECK_SECONDS) todos los bots
+  PRECIOS EN CALIENTE (v6.2): sube precios.lua a GitHub y en máximo ~15 min (C.PRICE_CHECK_SECONDS) todos los bots
   lo aplican sin reiniciar ni esperar a saltar de servidor.
 ]]
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.44"
+local SELF_VERSION = "7.45"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -98,9 +108,11 @@ if not _G.EggHunterLocalRun
 		if not isfile("EggHunterHub.lua") then return nil end
 		local srcL = readfile("EggHunterHub.lua")
 		if type(srcL) ~= "string" or #srcL < 5000 then return nil end
-		-- v7.2: solo se le cede el paso a la copia de workspace si es IGUAL O MÁS NUEVA que esta.
+		-- v7.2: solo se le cede el paso a la copia de workspace si es MÁS NUEVA que esta.
 		-- Antes se le cedía siempre: poner el archivo nuevo en autoexec no servía de nada mientras en
 		-- workspace quedara el viejo (arrancaba el viejo y parecía que el cambio no se había aplicado).
+		-- v7.45: si es la misma versión corre esta, que ya está cargada.
+		if __verNum(srcL) == SELF_VERNUM then return nil end
 		if __verNum(srcL) < SELF_VERNUM then
 			print(string.format("[EggHunter] la copia de workspace es vieja (%d < %d): arranco con esta",
 				__verNum(srcL), SELF_VERNUM))
@@ -117,10 +129,18 @@ if not _G.EggHunterLocalRun
 end
 
 -- Registro de arranque: consola (F9) + archivo workspace/EggHunterHub_boot.log
+-- v7.45: solo la primera vez en cada servidor se lee el archivo para recortarlo; después se agregan líneas al final.
+local __logTrimmed = false
 local function __appendLog(file, line, maxLen, keep)
 	if type(writefile) ~= "function" or type(readfile) ~= "function" or type(isfile) ~= "function" then return end
+	if __logTrimmed and type(appendfile) == "function" and pcall(appendfile, file, line .. "\n") then return end
+	__logTrimmed = true
 	pcall(function()
 		local old = isfile(file) and readfile(file) or ""
+		if #old > 0 and #old <= maxLen and type(appendfile) == "function" then
+			appendfile(file, line .. "\n")
+			return
+		end
 		if #old > maxLen then old = old:sub(-keep) end
 		writefile(file, old .. line .. "\n")
 	end)
@@ -232,12 +252,13 @@ local C = {}
 C.BASE_URL = "https://raw.githubusercontent.com/X-Force-Egg/EggScaner/main/"
 C.UI_FILE = "EggHunterHub_UI.lua"
 C.AUTO_REFRESH_SECONDS = 4
-C.FAST_RETRY_SECONDS = 0.8     -- v7.39: 1.5 -> 0.8 · el juego recién cargado aún no contesta: se insiste antes
+C.FAST_RETRY_SECONDS = 0.6     -- v7.45: 0.8 -> 0.6 · v7.39: 1.5 -> 0.8 · el juego recién cargado aún no contesta: se insiste antes
 
 -- Arranque / robustez
 C.PLACE_ID = 0                 -- 0 = aprende solo el PlaceId del juego de huevos; o pon el número exacto
 C.QUEUE_ON_BOOT = true         -- se encola para el siguiente teleport apenas arranca
 C.HTTP_TIMEOUT = 12            -- tiempo límite de cualquier petición HTTP
+C.NOTIFY_TIMEOUT = 6           -- v7.45: el de los avisos. El Worker contesta en menos de 1 s: si no, se reintenta (él ignora los repetidos)
 C.HOP_STUCK_SECONDS = 45       -- si buscar servidor tarda más que esto, se reinicia el salto
 C.STUCK_HOP_SECONDS = 75       -- sin ningún escaneo bueno en este tiempo = salta de servidor
 C.SAVE_DEBOUNCE = 0.7          -- agrupa escrituras del archivo de estado
@@ -299,8 +320,8 @@ C.FILL_STABLE_SECONDS = 4  -- v7.13: 8 -> 4 · gracia tras la renovacion ANTES d
 
 -- Salto de servidor (Optimizado Multi-Bot)
 C.SCRIPT_URL = "https://raw.githubusercontent.com/X-Force-Egg/EggScaner/main/EggHunterHub.lua"
-C.HOP_DELAY_SECONDS = 1   -- v7.36: 2 -> 1 · v7.6: 4 -> 2 (el aviso ya sale al momento, no hay que esperarle)
-C.HOP_JITTER = 1   -- v7.36: 1.5 -> 1
+C.HOP_DELAY_SECONDS = 0.3 -- v7.45: 1 -> 0.3 (el salto ya espera a que el aviso esté entregado) · v7.36: 2 -> 1 · v7.6: 4 -> 2 (el aviso ya sale al momento, no hay que esperarle)
+C.HOP_JITTER = 0.5 -- v7.45: 1 -> 0.5 · v7.36: 1.5 -> 1
 C.SCAN_TIMEOUT = 25
 -- (v7.13) PRIORIDAD 1-3 JUGADORES. Antes era 2-5 preferido y hasta 7 aceptado.
 -- Menos gente = menos competencia por los huevos raros y menos carga del servidor al escanear.
@@ -369,7 +390,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1       -- v7.39: 1.5 -> 1 · v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.44"
+C.VERSION = "7.45"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -416,10 +437,12 @@ C.TRUST_APP = true                     -- false = ignorar a la app y latir siemp
 
 -- Descanso ligero: cuando ya no hay nada que buscar hasta la próxima renovación
 C.TICK_SECONDS = 0.5           -- v7.33: 1 -> 0.5 · cada cuánto decide si salta (reacciona antes)
+C.TICK_FAST = 0.25             -- v7.45: lo mismo, mientras busca (al descansar o quieto no hace falta)
 C.REST_SCAN_SECONDS = 20       -- v7.33: 12 -> 20 · escaneo más lento mientras descansa
 C.REST_WAKE_BEFORE = 20        -- vuelve al ritmo normal estos segundos antes de la renovación
 C.REST_UI_STEP = 5             -- el contador del descanso se actualiza cada tantos segundos
 C.REST_PREFETCH_BEFORE = 15    -- pide su próximo servidor estos segundos antes del reinicio
+C.REST_CLAIM_BEFORE = 26       -- v7.45: antes del reinicio aparta su propio servidor a estos segundos, más el mismo reparto de 0 a 8 s
 C.REST_PREFETCH_SPREAD = 8     -- v7.39: …más de 0 a 8 s según el bot, para no pedir todos en el mismo instante (15 + 8 < 25)
 C.UPDATE_LOOP_SECONDS = 600    -- v7.39: el que no salta también revisa si hay versión nueva
 C.HEARTBEAT_REST_SECONDS = 180 -- latido más espaciado mientras descansa (v6.8: 90 -> 180)
@@ -526,7 +549,6 @@ if IS_MOBILE then
 	-- servidor, así que el teléfono lo aguanta. Si notas que se calientan, súbelos otra vez.
 	C.AUTO_REFRESH_SECONDS = 4
 	C.ARRIVAL_SCAN_DELAY = 1
-	C.HOP_JITTER = 1.5
 end
 
 --==================================================
@@ -1014,6 +1036,8 @@ local PRICE_LIST = loadModule("precios.lua", "table")
 if not PRICE_LIST then
 	warn("[EggHunter] No se pudo cargar precios.lua: se usará el precio por defecto.")
 	PRICE_LIST = {}
+elseif canFile then
+	pcall(function() H.pricesSrc = readfile("precios.lua") end)   -- v7.45: lo que está cargado, para saber si GitHub trae algo distinto
 end
 
 local PRICE_TABLE, RARITY_TABLE = {}, {}
@@ -1772,13 +1796,13 @@ end
 --==================================================
 -- RADAR (AVISOS AL WORKER)
 --==================================================
-local function post(url, payload)
+local function post(url, payload, timeout)
 	local res = safeRequest({
 		Url = url,
 		Method = "POST",
 		Headers = { ["Content-Type"] = "application/json" },
 		Body = HttpService:JSONEncode(payload),
-	})
+	}, timeout)
 	if not res then return false, 0, "sin respuesta" end
 	local code = res.StatusCode or 0
 	local success = res.Success
@@ -1878,7 +1902,7 @@ end
 local function sendBatch(batch)
 	local chunk = {}
 	for _, e in ipairs(batch) do table.insert(chunk, buildRelayEgg(e)) end
-	return post(C.RELAY_URL, { key = C.RELAY_KEY, botId = BOT_ID, eggs = chunk })
+	return post(C.RELAY_URL, { key = C.RELAY_KEY, botId = BOT_ID, eggs = chunk }, C.NOTIFY_TIMEOUT)
 end
 
 -- (v7.39) AVISOS QUE VIAJAN CON EL BOT. Lo que se intentó avisar y no se entregó se guarda en el archivo de estado justo
@@ -2313,15 +2337,15 @@ function H.logSkipped(e)
 	if e.moneyRaw < C.MIN_NOTIFY_VALUE then return end
 	H.skipLogged = H.skipLogged or {}
 	local k = notifyKey(e)
-	if H.skipLogged[k] then return end
+	if H.skipLogged[k] or sentUids[k] then return end   -- v7.45: ya avisado no es un fallo, no se anota
 	H.skipLogged[k] = true
 	local why
 	if not areaAllowed(e) then
 		why = "zona apagada: " .. tostring(e.area)
 	elseif not isNotifiable(e) then
 		why = "no disponible: " .. tostring(e.reason or e.status)
-	elseif sentUids[k] then
-		why = "ya se avisó en este servidor"
+	elseif H.isOldEgg(e) then
+		why = "todavía es del ciclo anterior"
 	else
 		why = "motivo desconocido"
 	end
@@ -2547,7 +2571,7 @@ function H.seenThisCycle(id)
 	local t = state.visited[id]
 	local phase = cyclePhase()
 	if type(t) ~= "number" or not phase or C.CYCLE_SECONDS - phase < C.LAST_HOP_MIN_REMAINING then return false end
-	return t >= H.cycleStart(phase)
+	return t - (os.time() - serverClock()) >= H.cycleStart(phase) - 1   -- v7.45: t es del reloj del teléfono, que puede ir mal
 end
 
 -- Guardado con "debounce": agrupa escrituras. saveState(true) escribe de inmediato.
@@ -2659,8 +2683,9 @@ function H.refreshPrices()
 	if not (okF and type(newList) == "table") then return false end
 
 	state.pricesCheckAt = os.time()
-	local okR, current = pcall(function() return isfile("precios.lua") and readfile("precios.lua") or "" end)
-	if okR and src == current then -- sin cambios
+	-- v7.45: se compara con lo que ESTE bot tiene cargado. Con el archivo no bastaba: si otra cuenta del mismo aparato ya lo
+	-- había bajado, esta creía estar al día y seguía con los precios viejos.
+	if src == H.pricesSrc then -- sin cambios
 		saveState()
 		return false
 	end
@@ -2669,7 +2694,9 @@ function H.refreshPrices()
 		saveState()
 		return false
 	end
-	pcall(writefile, "precios.lua", src)
+	H.pricesSrc = src
+	local okR, current = pcall(function() return isfile("precios.lua") and readfile("precios.lua") or "" end)
+	if not okR or src ~= current then pcall(writefile, "precios.lua", src) end
 	state.pricesAt = os.time()
 	saveState()
 	__log("Lista de precios nueva cargada en caliente")
@@ -3612,7 +3639,8 @@ local function huntTick()
 		-- Justo antes de despertar pide la lista (el Worker la reparte desde su caché compartida)
 		if remain <= C.REST_PREFETCH_BEFORE + (LocalPlayer.UserId % 97) / 97 * C.REST_PREFETCH_SPREAD then prefetchList() end
 		-- (v7.18) me quedo aquí para la renovación: lo reservo para que el Worker no mande a otro bot
-		if C.CLAIM_HERE_ON_REST and remain <= C.REST_PREFETCH_BEFORE + 10 then H.claimHere(remain) end
+		-- (v7.45) repartido en 8 s y siempre antes de que nadie pida para el ciclo que viene: eran los 230 en el mismo segundo
+		if C.CLAIM_HERE_ON_REST and remain <= C.REST_CLAIM_BEFORE + (LocalPlayer.UserId % 97) / 97 * C.REST_PREFETCH_SPREAD then H.claimHere(remain) end
 		-- El contador solo cambia cada REST_UI_STEP segundos: menos trabajo para la UI
 		local shown = math.ceil(remain / C.REST_UI_STEP) * C.REST_UI_STEP
 		setHop(string.format(foundCycle and "Descansando: nuevos huevos en %ds"
@@ -3651,8 +3679,10 @@ local function huntTick()
 				hopCap = hopAt + C.NOTIFY_HOP_GRACE
 			end
 			hopCap = hopCap or (hopAt + C.NOTIFY_HOP_GRACE)
-			if rareConfirmed and (sending or isLoading or hasPendingNotify()) then
-				hopAt = math.min(math.max(hopAt, os.clock() + 1), hopCap)
+			-- v7.45: sin "isLoading". Los huevos ya están todos: el escaneo que estuviera en curso no trae nada nuevo y aplazaba el
+			-- salto un segundo cada vez.
+			if rareConfirmed and (sending or hasPendingNotify()) then
+				hopAt = math.min(math.max(hopAt, os.clock() + 0.25), hopCap)
 			end
 
 			local left = math.ceil(hopAt - os.clock())
@@ -3690,7 +3720,7 @@ end
 task.spawn(function()
 	local lastErrAt, errCount = 0, 0
 	while UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
-		task.wait(C.TICK_SECONDS)
+		task.wait((botMode == "hunting" and goodScans < 20) and C.TICK_FAST or C.TICK_SECONDS)
 		local ok, err = pcall(huntTick)
 		if not ok then
 			errCount += 1
@@ -3961,7 +3991,19 @@ if state.autoHop then
 		or "Salto automático activado: solo salta si hay raro aquí", THEME.Green)
 end
 
-task.delay(0.25, loadEggs)  -- v7.13: 0.5 -> 0.25, se escanea apenas llega
+-- v7.13: se escanea apenas llega · v7.45: y en cuanto el juego termina de cargar su lista de huevos (mirarlo no cuesta nada)
+task.spawn(function()
+	local t0 = os.clock()
+	while os.clock() - t0 < 6 do
+		task.wait(0.2)
+		if scannedOnce then return end
+		local okR, r = pcall(function()
+			return ReplicatedStorage.Packages.Networking:FindFirstChild("RF/EggWorld/AskFieldEggSnapshot")
+		end)
+		if okR and r then break end
+	end
+	loadEggs()
+end)
 -- Pide la lista de servidores apenas llego (si ya hay una fresca en caché no hace nada),
 -- así el primer salto no tiene que esperar a Roblox.
 -- v7.33: 1.5 -> 0.3 s, y solo si todavía se va a saltar en este ciclo (al llegar a descansar, esa reserva
