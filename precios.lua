@@ -1,4 +1,22 @@
 return {
+	-- RAREZA ADMIN (25 dic 2026)
+	{ 1e12,     "Brockkodile",                         "Admin" },
+
+	-- NUEVOS (25 dic 2026)
+	{ 85e9,     "Krampus",                             "Divine" },
+	{ 55e9,     "Frostveil Leviathan",                 "Divine" },
+	{ 50e9,     "Hydra Kitsune",                       "Divine" },
+	{ 26e9,     "Frostfang Narwhal",                   "Divine" },
+	{ 10e9,     "Wolfpelt Brawler",                    "Eternal" },
+	{ 3.5e9,    "General Yeti",                        "Eternal" },
+	{ 3.5e9,    "Mistletoe Moth",                      "Eternal" },
+	{ 1.5e9,    "Snowglobe Jellyfish",                 "Secret" },
+	{ 225e6,    "Giftmane",                            "Secret" },
+	{ 16e6,     "Sleigh Rider Penguin",                "Cosmic" },
+	{ 2.5e6,    "Santa Gecko",                         "Mythic" },
+	{ 250000,   "Nutcracker Beaver",                   "Mythic" },
+	{ 75000,    "Gingerhopper",                        "Legendary" },
+
 	-- HUEVOS DE NAVIDAD / INVIERNO FALTANTES
 	{ 50e9,     "Gingerbread Dragon",                  "Divine" },
 	{ 550e6,    "Krampus Elf",                         "Secret" },

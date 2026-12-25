@@ -1,13 +1,16 @@
 --[[
-  EGG HUNTER HUB v7.45 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.46 - lógica (el diseño va en EggHunterHub_UI.lua)
 
-  Escanea el servidor, avisa al radar los huevos Secret, Eternal y Divine de $500M/s o más
+  Escanea el servidor, avisa al radar los huevos Secret, Eternal, Divine y Admin de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
 
   INSTALACIÓN:
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.46 (rareza nueva; va con el Worker v13.35 y con el precios.lua del 25 de diciembre de 2026):
+    · Rareza Admin (Brockkodile, $1T/s): se avisa salga en la zona que salga, también en las que están calladas.
 
   NOVEDADES v7.45 (saltos más rápidos; medido con 230 bots simulados contra el Worker v13.34):
     · Con un raro el bot tardaba 4.4 s en irse después de verlo: cada escaneo en curso le aplazaba el salto otro segundo, aunque el
@@ -76,7 +79,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.45"
+local SELF_VERSION = "7.46"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -390,7 +393,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1       -- v7.39: 1.5 -> 1 · v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.45"
+C.VERSION = "7.46"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -476,7 +479,8 @@ C.CYCLE_RESET = false
 -- Radar (Worker)
 C.RELAY_URL = "https://egg-radar.danielgamas83.workers.dev"
 C.RELAY_KEY = ""               -- NO la escribas aquí: este archivo se sube a GitHub. Va en EggHunterHub_key.txt (workspace)
-C.NOTIFY_RARITIES = { Secret = true, Eternal = true, Divine = true }
+C.NOTIFY_RARITIES = { Secret = true, Eternal = true, Divine = true, Admin = true }
+C.ANY_AREA_RARITIES = { Admin = true }   -- (v7.46) estas avisan en cualquier zona, aunque esté en las listas de abajo
 C.MIN_NOTIFY_VALUE = 500e6
 C.RARE_MIN_VALUE = C.MIN_NOTIFY_VALUE -- "raro aquí" = lo mismo que se avisa
 
@@ -1008,6 +1012,7 @@ local UI = setmetatable({}, {
 	__newindex = function(_, k, v) H.ui[k] = v end,
 })
 local THEME, RARITIES, UNKNOWN_RARITY = UI.THEME, UI.RARITIES, UI.UNKNOWN_RARITY
+RARITIES.Admin = RARITIES.Admin or { name = "Admin" }   -- (v7.46) el diseño v5.5 no la trae
 
 -- Punto de enlace con el Worker (verde = conectado, rojo = problema). Si el diseño es viejo y no lo trae, no pasa nada.
 function H.setLink(okLink, text)
@@ -1231,6 +1236,7 @@ function H.logArea(key, msg)
 	end)
 end
 local function areaAllowed(e)
+	if e.rarity and C.ANY_AREA_RARITIES[e.rarity.name] then return true end
 	local area = tostring(e.area or "")
 	-- (v6.9) Zonas bloqueadas del todo: nada sale de ahí
 	H.blockedAreaOk = H.blockedAreaOk or {}
