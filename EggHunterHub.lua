@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.46 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.47 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal, Divine y Admin de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,10 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.47 (mismos valores que la calculadora de la página; comprobados con la ventana de vender huevos del juego):
+    · Silver ×1.2 (antes 1.25), Golden ×2.5 (antes 2) y Rainbow ×3.5 (antes 2.5): los huevos mutados salían con otro valor.
+    · Están todas las mutaciones, también Jolly (×4). Con varias se suman, como en el juego: 1 + (cada una − 1).
 
   NOVEDADES v7.46 (rareza nueva; va con el Worker v13.35 y con el precios.lua del 25 de diciembre de 2026):
     · Rareza Admin (Brockkodile, $1T/s): se avisa salga en la zona que salga, también en las que están calladas.
@@ -79,7 +83,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.46"
+local SELF_VERSION = "7.47"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -393,7 +397,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1       -- v7.39: 1.5 -> 1 · v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.46"
+C.VERSION = "7.47"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -544,7 +548,13 @@ C.SCALE_THRESHOLD = 5
 C.SCALE_BIG_CONSTANT = 19.637875755794113
 C.SCALE_SMALL_EXPONENT = 1.85
 C.SCALE_BIG_EXPONENT = 1.2
-C.MUTATION_MULTIPLIERS = { Silver = 1.25, Golden = 2, Rainbow = 2.5 }
+-- (v7.47) Los mismos de pagina/js/calc-data.js: si cambia uno, cambia el otro. Nombre en minúsculas y solo letras (H.mutKey)
+C.MUTATION_MULTIPLIERS = {
+	silver = 1.2, golden = 2.5, rainbow = 3.5,
+	jolly = 4, candycane = 3, candy = 3, wanted = 2.9, fractured = 2.75, thunderous = 2.75, enchanted = 2.75,
+	abducted = 2.5, darkmatter = 2.5, blacklisted = 2.5, copper = 2.5, aurora = 3.2, frostbite = 3, parasite = 3,
+	maple = 2.9, arctic = 2.8, scrambled = 2.75, spectral = 2.75, nitro = 2.75, musical = 2.5, spiritbloom = 2.5, bloom = 1.25,
+}
 
 -- Ajustes automáticos para móvil
 local IS_MOBILE = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
@@ -1092,15 +1102,17 @@ local function getMutations(egg)
 	if type(egg.Mutations) == "table" then
 		for _, m in ipairs(egg.Mutations) do
 			table.insert(muts, tostring(m))
-			seen[tostring(m)] = true
+			seen[H.mutKey(m)] = true
 		end
 	end
 	local base = egg.BaseMutation
-	if base and base ~= "" and base ~= "None" and not seen[tostring(base)] then
+	if base and base ~= "" and base ~= "None" and not seen[H.mutKey(base)] then
 		table.insert(muts, 1, tostring(base))
 	end
 	return muts
 end
+
+function H.mutKey(m) return (string.gsub(string.lower(tostring(m)), "%A", "")) end   -- "Dark Matter" y "DarkMatter" son la misma
 
 local function calculateValue(name, scale, muts)
 	if scale ~= scale or scale < 0 then scale = 0 end
@@ -1113,9 +1125,9 @@ local function calculateValue(name, scale, muts)
 
 	local mutMult, unknown = 1, {}
 	for _, m in ipairs(muts) do
-		local mult = C.MUTATION_MULTIPLIERS[m]
+		local mult = C.MUTATION_MULTIPLIERS[H.mutKey(m)]
 		if mult then
-			mutMult *= mult
+			mutMult += mult - 1   -- (v7.47) se suman, no se multiplican
 		else
 			table.insert(unknown, m)
 		end
