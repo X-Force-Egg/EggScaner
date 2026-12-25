@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.47 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.50 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal, Divine y Admin de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,20 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.50 (pedido de Daniel; va con el mismo Worker v13.37):
+    · General Nutcracker (Eternal de Nutcracker Kingdom, $300M/s) avisa siempre, aunque valga menos de $500M/s. Lo demás de esa
+      zona sigue callado. Para agregar otra criatura: C.ALWAYS_NOTIFY_PETS.
+
+  NOVEDADES v7.49 (con el Worker v13.37; incluye la v7.48):
+    · Avisa el eclipse cósmico (Nebuloth Kraken) con la hora de fin del juego, y avisa también cuando ya no queda ninguno.
+
+  NOVEDADES v7.48 (con el Worker v13.36; uno más viejo solo ignora los avisos nuevos):
+    · Mutaciones que el juego manda con otro nombre (Alien = Abducted, Boss = Fractured, CandyCrystal = Candy, GreatBloom = Spirit Bloom,
+      Monstrous = Parasite, Sakura = Bloom): antes no se reconocían y el huevo salía sin ese valor. Enchanted ×2.85 (antes 2.75).
+    · Avisa cuando llega Santa. Las visitas van con el reloj del juego (a los :15 y :45, 5 min) y el bot solo avisa si el propio juego
+      confirma en ese servidor que Santa sigue viniendo a esa hora. Si lo quitan o le cambian la hora, deja de avisar.
+    · Avisa cuando se abre el castillo de Krampus en un servidor, con el tiempo que queda para entrar.
 
   NOVEDADES v7.47 (mismos valores que la calculadora de la página; comprobados con la ventana de vender huevos del juego):
     · Silver ×1.2 (antes 1.25), Golden ×2.5 (antes 2) y Rainbow ×3.5 (antes 2.5): los huevos mutados salían con otro valor.
@@ -83,7 +97,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.47"
+local SELF_VERSION = "7.50"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -397,7 +411,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1       -- v7.39: 1.5 -> 1 · v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.47"
+C.VERSION = "7.50"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -486,7 +500,7 @@ C.RELAY_KEY = ""               -- NO la escribas aquí: este archivo se sube a G
 C.NOTIFY_RARITIES = { Secret = true, Eternal = true, Divine = true, Admin = true }
 C.ANY_AREA_RARITIES = { Admin = true }   -- (v7.46) estas avisan en cualquier zona, aunque esté en las listas de abajo
 C.MIN_NOTIFY_VALUE = 500e6
-C.RARE_MIN_VALUE = C.MIN_NOTIFY_VALUE -- "raro aquí" = lo mismo que se avisa
+C.ALWAYS_NOTIFY_PETS = { ["General Nutcracker"] = true }   -- (v7.50) avisan siempre: sin mínimo de valor y en cualquier zona
 
 -- Zonas VIEJAS que NO avisan. Todo lo demás avisa: Cosmic, Cherry Blossom, Tundra, Alien
 -- y cualquier zona nueva que agreguen.
@@ -519,7 +533,7 @@ C.NO_ETERNAL_AREAS = { "cosmic", "blossom" }
 C.IGNORE_XMAS_AREAS = { "nutcrackerkingdom", "candycaneforest" }   -- AreaId exactos: "Nutcracker Kingdom" y "Candycane Forest"
 C.IGNORE_XMAS_RARITIES = { Secret = true, Eternal = true }
 C.IGNORE_XMAS_PETS = {
-	["Nutcracker Conductor"] = true, ["General Nutcracker"] = true,   -- Nutcracker Kingdom
+	["Nutcracker Conductor"] = true,                                  -- Nutcracker Kingdom (General Nutcracker sí avisa: C.ALWAYS_NOTIFY_PETS)
 	["Canefang"] = true, ["Frosthorn Beast"] = true,                  -- Candycane Forest
 }
 -- Christmas Village / Christmas Egg: avisan TODO (Secret, Eternal, Divine), pase lo que pase con las listas de zonas.
@@ -548,12 +562,18 @@ C.SCALE_THRESHOLD = 5
 C.SCALE_BIG_CONSTANT = 19.637875755794113
 C.SCALE_SMALL_EXPONENT = 1.85
 C.SCALE_BIG_EXPONENT = 1.2
--- (v7.47) Los mismos de pagina/js/calc-data.js: si cambia uno, cambia el otro. Nombre en minúsculas y solo letras (H.mutKey)
+-- (v7.48) Del catálogo del propio juego (25 dic 2026) y los mismos de pagina/js/calc-data.js: si cambia uno, cambia el otro.
+-- Nombre que ven los jugadores, en minúsculas y solo letras (H.mutKey)
 C.MUTATION_MULTIPLIERS = {
 	silver = 1.2, golden = 2.5, rainbow = 3.5,
-	jolly = 4, candycane = 3, candy = 3, wanted = 2.9, fractured = 2.75, thunderous = 2.75, enchanted = 2.75,
+	jolly = 4, candy = 3, wanted = 2.9, fractured = 2.75, thunderous = 2.75, enchanted = 2.85,
 	abducted = 2.5, darkmatter = 2.5, blacklisted = 2.5, copper = 2.5, aurora = 3.2, frostbite = 3, parasite = 3,
 	maple = 2.9, arctic = 2.8, scrambled = 2.75, spectral = 2.75, nitro = 2.75, musical = 2.5, spiritbloom = 2.5, bloom = 1.25,
+}
+-- (v7.48) El juego manda estas mutaciones con un nombre interno distinto del que se ve: aquí se cambian por el que se ve
+C.MUTATION_LABELS = {
+	alien = "Abducted", boss = "Fractured", candycrystal = "Candy", darkmatter = "Dark Matter",
+	greatbloom = "Spirit Bloom", monstrous = "Parasite", sakura = "Bloom",
 }
 
 -- Ajustes automáticos para móvil
@@ -1099,16 +1119,18 @@ end
 
 local function getMutations(egg)
 	local muts, seen = {}, {}
+	local function add(m, first)
+		local label = C.MUTATION_LABELS[H.mutKey(m)] or tostring(m)
+		local key = H.mutKey(label)
+		if seen[key] then return end   -- el juego tampoco cuenta dos veces la misma
+		seen[key] = true
+		if first then table.insert(muts, 1, label) else table.insert(muts, label) end
+	end
 	if type(egg.Mutations) == "table" then
-		for _, m in ipairs(egg.Mutations) do
-			table.insert(muts, tostring(m))
-			seen[H.mutKey(m)] = true
-		end
+		for _, m in ipairs(egg.Mutations) do add(m) end
 	end
 	local base = egg.BaseMutation
-	if base and base ~= "" and base ~= "None" and not seen[H.mutKey(base)] then
-		table.insert(muts, 1, tostring(base))
-	end
+	if base and base ~= "" and base ~= "None" then add(base, true) end
 	return muts
 end
 
@@ -1247,8 +1269,12 @@ function H.logArea(key, msg)
 		pcall(writefile, "EggHunterHub_zonas.txt", H.zonesText)
 	end)
 end
+-- (v7.50) ¿Su valor alcanza para avisar? Las de C.ALWAYS_NOTIFY_PETS no tienen mínimo.
+function H.worth(e)
+	return e.moneyRaw >= C.MIN_NOTIFY_VALUE or C.ALWAYS_NOTIFY_PETS[e.name] == true
+end
 local function areaAllowed(e)
-	if e.rarity and C.ANY_AREA_RARITIES[e.rarity.name] then return true end
+	if e.rarity and C.ANY_AREA_RARITIES[e.rarity.name] or C.ALWAYS_NOTIFY_PETS[e.name] then return true end
 	local area = tostring(e.area or "")
 	-- (v6.9) Zonas bloqueadas del todo: nada sale de ahí
 	H.blockedAreaOk = H.blockedAreaOk or {}
@@ -2056,12 +2082,21 @@ end
 --    avisa al Worker UNA vez por visita. Si varios bots lo ven, el Worker igual guarda un solo aviso.
 --  · Mariposas (v7.44): el juego pone en Workspace "Event_ButterflyBloom" (true mientras dura) y
 --    "ButterflyBloomEndsAt" (cuándo se acaba). Se leen igual que los de Rick. Un aviso por ola.
+--  · Krampus (v7.48): el juego pone en Workspace "KrampusRageStage" ("Charging", "Open", "Fight") y "KrampusRageEndsAt". Con
+--    "Open" el castillo de ESE servidor está abierto y se puede entrar hasta EndsAt (unos 90 s). Un aviso por apertura.
+--  · Santa (v7.48): el juego no pone un "ya llegó", pero sí deja dos datos en Workspace: "SantasWorkshopMonstersLeft" (mientras el
+--    trineo está caído, a media visita) y "SantasWorkshopRepairedAt" (cuándo lo repararon la última vez). H.checkSanta los usa
+--    para confirmar la visita. Un aviso por visita.
+--  · Eclipse cósmico (v7.49): el juego pone en Workspace "CosmicEclipseStartsAt", "CosmicEclipseEndsAt" y "CosmicEclipseStock" (los
+--    Kraken que quedan entre TODOS los servidores). Un aviso por eclipse y otro si se acaban antes de tiempo.
 --  · Robos: los huevos que ESTE bot ya avisó se siguen mientras el bot siga en este servidor
 --    (RE/EggWorld/FieldEggShifted y FieldEggGone). Si lo cargan, lo tiran, vuelve a su nido o lo llevan a una
 --    base, se manda el cambio y el radar lo marca en la tarjeta. Al saltar de servidor se deja de seguir.
 --  Para apagarlo: C.GAME_EVENTS = false (Rick y mariposas) o C.EGG_STATE_UPDATES = false (robos).
 --==================================================
 C.GAME_EVENTS = true
+-- Visitas de Santa, como las trae configuradas el juego (SantasWorkshopFlags, 25 dic 2026): cada 30 min con 15 de desfase, 5 min
+C.SANTA_EVERY, C.SANTA_OFFSET, C.SANTA_LASTS = 1800, 900, 300
 C.EGG_STATE_UPDATES = true
 H.reported = {}   -- uid -> { name, state } de lo que este bot ya avisó en este servidor
 
@@ -2084,24 +2119,25 @@ function H.sendGameEvent(kind, data)
 		H.postRetry("/api/events", {
 			key = C.RELAY_KEY, botId = BOT_ID, kind = kind,
 			jobId = game.JobId, placeId = tostring(game.PlaceId),
-			visitId = data.visitId, leavesAt = data.leavesAt, at = data.at, endsAt = data.endsAt,
+			visitId = data.visitId, leavesAt = data.leavesAt, at = data.at, endsAt = data.endsAt, soldOut = data.soldOut,
 		})
 	end)
 end
 
 -- Lo ya avisado se guarda también en un archivo (workspace/EggHunterHub_ev.txt): al saltar de servidor el
 -- script arranca de cero y, sin esto, volvería a avisar la MISMA visita de Rick o la MISMA ola de mariposas.
-H.evMem = { rick = 0, bloom = 0 }
+H.evMem = { rick = 0, bloom = 0, santa = 0, eclipse = 0, sold = 0 }
 if canFile then
 	pcall(function()
 		if isfile("EggHunterHub_ev.txt") then
-			local a, b = string.match(readfile("EggHunterHub_ev.txt"), "^(%d+)|(%d+)")
-			H.evMem.rick, H.evMem.bloom = tonumber(a) or 0, tonumber(b) or 0
+			local a, b, c, d, e = string.match(readfile("EggHunterHub_ev.txt"), "^(%d+)|(%d+)|?(%d*)|?(%d*)|?(%d*)")
+			H.evMem.rick, H.evMem.bloom, H.evMem.santa = tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0
+			H.evMem.eclipse, H.evMem.sold = tonumber(d) or 0, tonumber(e) or 0
 		end
 	end)
 end
 function H.saveEvMem()
-	if canFile then pcall(writefile, "EggHunterHub_ev.txt", string.format("%d|%d", H.evMem.rick, H.evMem.bloom)) end
+	if canFile then pcall(writefile, "EggHunterHub_ev.txt", string.format("%d|%d|%d|%d|%d", H.evMem.rick, H.evMem.bloom, H.evMem.santa, H.evMem.eclipse, H.evMem.sold)) end
 end
 
 function H.checkRick()
@@ -2147,6 +2183,78 @@ function H.checkBloom(isRetry)
 	H.saveEvMem()
 	H.sendGameEvent("bloom", { at = math.floor(t), endsAt = math.floor(endsAt) })
 	__log(string.format("Mariposas activas en el juego: se acaban en %d s (aviso al radar)", math.floor(endsAt - t)))
+end
+
+-- (v7.48) ¿Está Santa ahora? Se avisa en dos casos, y en los dos lo confirma el juego en este servidor:
+--   1) es hora de visita y la visita anterior (o esta) sí ocurrió a su hora aquí: el juego anotó cuándo repararon el trineo;
+--   2) el trineo está caído en este momento, sea la hora que sea.
+function H.checkSanta()
+	local function dato(a)
+		local okA, v = pcall(function() return workspace:GetAttribute(a) end)
+		return okA and tonumber(v) or 0
+	end
+	local t = serverClock()
+	local inicio = t - (t - C.SANTA_OFFSET) % C.SANTA_EVERY
+	local enHora = t < inicio + C.SANTA_LASTS
+	local caido = dato("SantasWorkshopMonstersLeft") > 0
+	if not caido then
+		if not enHora then return end
+		local rep = dato("SantasWorkshopRepairedAt")
+		if rep < inicio - C.SANTA_EVERY then return end                                        -- la visita anterior no ocurrió aquí
+		if (rep - C.SANTA_OFFSET) % C.SANTA_EVERY > C.SANTA_LASTS + 60 then return end        -- ocurrió, pero a otra hora
+	end
+	local endsAt = math.floor(enHora and inicio + C.SANTA_LASTS or t + 120)
+	if endsAt - t < 20 or endsAt <= H.evMem.santa + 300 then return end   -- ya no da tiempo, o es la visita que ya avisó
+	H.evMem.santa = endsAt
+	H.saveEvMem()
+	H.sendGameEvent("santa", { at = math.floor(t), endsAt = endsAt })
+	__log(string.format("Santa está en el juego: se va en %d s (aviso al radar)", math.floor(endsAt - t)))
+end
+
+-- (v7.48) ¿Está abierto el castillo de Krampus en este servidor? Solo si el juego lo dice y todavía da tiempo de llegar.
+function H.checkKrampus()
+	local okS, stage = pcall(function() return workspace:GetAttribute("KrampusRageStage") end)
+	local okE, endsAt = pcall(function() return workspace:GetAttribute("KrampusRageEndsAt") end)
+	endsAt = okE and tonumber(endsAt) or nil
+	if not okS or stage ~= "Open" or not endsAt then return end
+	local t = serverClock()
+	if endsAt - t < 20 or endsAt - t > 300 or endsAt == H.krampusSeen then return end
+	H.krampusSeen = endsAt
+	H.sendGameEvent("krampus", { at = math.floor(t), endsAt = math.floor(endsAt) })
+	__log(string.format("Krampus: castillo abierto, cierra en %d s (aviso al radar)", math.floor(endsAt - t)))
+end
+
+-- (v7.49) ¿Hay eclipse cósmico ahora? La hora de inicio y de fin y los Kraken que quedan los pone el juego; no se calcula nada.
+function H.checkEclipse()
+	local function dato(a)
+		local okA, v = pcall(function() return workspace:GetAttribute(a) end)
+		return okA and tonumber(v) or nil
+	end
+	local startsAt, endsAt, stock = dato("CosmicEclipseStartsAt"), dato("CosmicEclipseEndsAt"), dato("CosmicEclipseStock")
+	if not startsAt or not endsAt then return end
+	local t = serverClock()
+	if endsAt - t < 20 or endsAt - t > 900 then return end   -- ya no da tiempo (o un dato raro)
+	if startsAt > t then   -- el juego lo anunció antes de que empiece: se vuelve a mirar cuando toque
+		if H.eclipseWait ~= startsAt then
+			H.eclipseWait = startsAt
+			task.delay(startsAt - t + 0.5 + math.random() * 2, function() pcall(H.checkEclipse) end)
+		end
+		return
+	end
+	local id = math.floor(endsAt)
+	if stock and stock <= 0 then
+		if H.evMem.sold >= id then return end
+		H.evMem.sold = id
+		H.saveEvMem()
+		H.sendGameEvent("eclipse", { soldOut = true })
+		__log("Eclipse cósmico: ya no quedan Kraken (aviso al radar)")
+		return
+	end
+	if H.evMem.eclipse >= id or H.evMem.sold >= id then return end
+	H.evMem.eclipse = id
+	H.saveEvMem()
+	H.sendGameEvent("eclipse", { at = math.floor(t), endsAt = id })
+	__log(string.format("Eclipse cósmico en el juego: se acaba en %d s (aviso al radar)", math.floor(endsAt - t)))
 end
 
 -- v7.44: lo demás que nombra a las mariposas (RE/Butterflies/*, RE/LiveEvents/*) solo se anota en EggHunterHub_boot.log
@@ -2228,6 +2336,35 @@ function H.startGameWatch()
 				end)
 			end)
 		end
+		pcall(H.checkKrampus)
+		for _, a in ipairs({ "KrampusRageStage", "KrampusRageEndsAt" }) do
+			pcall(function()
+				on(workspace:GetAttributeChangedSignal(a), function()
+					task.defer(function() pcall(H.checkKrampus) end)
+				end)
+			end)
+		end
+		pcall(H.checkEclipse)
+		for _, a in ipairs({ "CosmicEclipseStartsAt", "CosmicEclipseEndsAt", "CosmicEclipseStock" }) do
+			pcall(function()
+				on(workspace:GetAttributeChangedSignal(a), function()
+					task.defer(function() pcall(H.checkEclipse) end)
+				end)
+			end)
+		end
+		pcall(H.checkSanta)
+		for _, a in ipairs({ "SantasWorkshopMonstersLeft", "SantasWorkshopRepairedAt" }) do
+			pcall(function()
+				on(workspace:GetAttributeChangedSignal(a), function()
+					task.defer(function() pcall(H.checkSanta) end)
+				end)
+			end)
+		end
+		-- si el bot sigue aquí cuando empiece la próxima visita, se revisa en ese momento (unos segundos repartidos entre los bots)
+		pcall(function()
+			local falta = C.SANTA_EVERY - (serverClock() - C.SANTA_OFFSET) % C.SANTA_EVERY
+			task.delay(falta + 1 + math.random() * 3, function() pcall(H.checkSanta) end)
+		end)
 		for _, n in ipairs({ "RE/Butterflies/Announce", "RE/Butterflies/Spawned", "RE/LiveEvents/Began", "RE/LiveEvents/Ended" }) do
 			local r = netRemote(n)
 			if r then
@@ -2298,7 +2435,7 @@ function H.reportedHere()
 end
 
 local function isAutoNotifyCandidate(e)
-	return C.NOTIFY_RARITIES[e.rarity.name] and e.moneyRaw >= C.MIN_NOTIFY_VALUE
+	return C.NOTIFY_RARITIES[e.rarity.name] and H.worth(e)
 		and areaAllowed(e) and isNotifiable(e) and not sentUids[notifyKey(e)] and not H.isOldEgg(e)
 end
 
@@ -2334,7 +2471,7 @@ function H.noteStart(list)
 	local rares, unknown, names = 0, {}, {}
 	for _, e in ipairs(list) do
 		if C.NOTIFY_RARITIES[e.rarity.name] then
-			if e.moneyRaw >= C.MIN_NOTIFY_VALUE and areaAllowed(e) and isNotifiable(e) then rares += 1 end
+			if H.worth(e) and areaAllowed(e) and isNotifiable(e) then rares += 1 end
 		elseif e.rarity == UNKNOWN_RARITY and #unknown < 3 and not names[e.name] then
 			names[e.name] = true
 			unknown[#unknown + 1] = tostring(e.name)
@@ -2352,7 +2489,7 @@ local warnedUnknownRarity = {}
 -- Se ve en la consola (F9) y en workspace/EggHunterHub_boot.log.
 function H.logSkipped(e)
 	if not C.NOTIFY_RARITIES[e.rarity.name] then return end
-	if e.moneyRaw < C.MIN_NOTIFY_VALUE then return end
+	if not H.worth(e) then return end
 	H.skipLogged = H.skipLogged or {}
 	local k = notifyKey(e)
 	if H.skipLogged[k] or sentUids[k] then return end   -- v7.45: ya avisado no es un fallo, no se anota
@@ -2393,7 +2530,7 @@ local function notifyRadar(list)
 			if e.rarity == UNKNOWN_RARITY then unknownNames[e.name] = true end
 			-- (v7.13) El filtro barato va AQUI: antes se hacia un pcall por cada uno de los ~70 huevos
 			-- en cada escaneo (cada 4 s, las 24 h) solo para que logSkipped saliera por la puerta.
-			if C.NOTIFY_RARITIES[e.rarity.name] and e.moneyRaw >= C.MIN_NOTIFY_VALUE then
+			if C.NOTIFY_RARITIES[e.rarity.name] and H.worth(e) then
 				pcall(H.logSkipped, e)   -- (v6.4) deja anotado por qué este no se mandó
 			end
 		end
@@ -3467,7 +3604,7 @@ local function hasRareHere()
 	if H.rareList == eggs then return H.rareHere end   -- v7.33: se calcula una vez por escaneo, no en cada tick
 	local found = false
 	for _, e in ipairs(eggs) do
-		if C.NOTIFY_RARITIES[e.rarity.name] and e.moneyRaw >= C.RARE_MIN_VALUE and areaAllowed(e) and isNotifiable(e) then
+		if C.NOTIFY_RARITIES[e.rarity.name] and H.worth(e) and areaAllowed(e) and isNotifiable(e) then
 			found = true
 			break
 		end
