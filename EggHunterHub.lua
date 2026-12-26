@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.54 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.55 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal, Divine y Admin de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -9,11 +9,15 @@
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
 
+  NOVEDADES v7.55 (pedidos de Daniel; va con el mismo Worker):
+    · Último salto de búsqueda: cada bot mide lo que tarda en llegar a otro servidor y leer sus huevos. Si por lo que tarda ya no
+      alcanza a avisar antes del cierre (faltan 42 s), no lo intenta y pasa a prepararse para el reinicio. Los rápidos siguen
+      buscando hasta el mismo segundo que antes (C.SEARCH_WINDOW).
+    · Avisa y salta desde 10 huevos nuevos (antes más de 10), y ya no se queda aunque sigan saliendo más.
+
   NOVEDADES v7.54 (pedido de Daniel; va con el mismo Worker):
     · Ya no espera a ver 100 huevos: los jugadores se los llevan y muchos servidores nunca llegan. Con más de 10 huevos nuevos a la
       vista avisa lo que haya y salta (C.FULL_EGGS). Los que quedan del ciclo pasado no cuentan ni se avisan.
-    · Solo si en ese momento siguen apareciendo más huevos se queda mirando hasta que dejen de salir (H.stillComing). El aviso ya
-      salió: eso solo aplaza el salto, y cada raro nuevo se manda en cuanto aparece.
 
   NOVEDADES v7.53 (sin ninguna espera al reiniciar, pedido de Daniel; va con el mismo Worker e incluye la v7.52):
     · En cuanto un escaneo trae los 100 huevos nuevos, avisa y salta, aunque sea el segundo 1. Ya no espera los 5 s desde que
@@ -117,7 +121,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.54"
+local SELF_VERSION = "7.55"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -335,8 +339,7 @@ C.NOTIFY_MIN_REMAINING = 42    -- v7.43: 63 -> 42 (pedido de Daniel). Con menos 
                                -- El Worker cierra a los 38 s (CIERRE_MS): los 4 s de más son para que el aviso alcance a llegar.
 C.CLOSE_REMAINING = 38         -- v7.43: igual que CIERRE_MS del Worker: desde aquí ya no cuenta servidores
 C.NOTIFY_RENEW_SETTLE = 5   -- v7.36: 6 -> 5. No bajarlo de 5: el Worker toma como repetido lo que llegue antes del segundo 4
-C.FULL_EGGS = 11   -- v7.54: 100 -> 11 (pedido de Daniel: "más de 10"). Con estos huevos nuevos a la vista avisa y salta
-C.GROW_WAIT = 0.9   -- v7.54: si siguen saliendo huevos, cuánto espera sin ver ninguno más antes de saltar (el aviso no espera)
+C.FULL_EGGS = 10   -- v7.55: 11 -> 10 · v7.54: 100 -> 11 (pedido de Daniel). Con estos huevos nuevos a la vista avisa y salta
 C.VERIFY_SCAN_SECONDS = 0.4   -- v7.53: 0.6 -> 0.4 · v7.36: 1 -> 0.6 · v7.35: ritmo de escaneo mientras verifica que ya cargaron los huevos nuevos
 C.HATCH_SECONDS = 5   -- v7.37: lo que tardan en terminar de salir los huevos desde que aparecen los primeros nuevos
 C.VERIFY_MAX = 18   -- v7.36: tope absoluto de la verificación
@@ -433,7 +436,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1       -- v7.39: 1.5 -> 1 · v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.54"
+C.VERSION = "7.55"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -512,6 +515,11 @@ C.QUICK_WINDOW = 232    -- v7.43: 212 -> 232 · v7.40: 235 -> 212 · v7.5: 60 ->
                         -- primer minuto se quedaba PARADO los 4 minutos restantes. Los huevos no cambian hasta
                         -- la renovación, pero los OTROS servidores tienen huevos distintos: seguir saltando sí
                         -- encuentra. Si gastan mucha batería o salen errores de teleport, bájalo otra vez.
+-- (v7.55) Lo que tarda ESTE bot en un salto: desde que manda el teleport hasta que lee los huevos del otro servidor
+C.HOP_TIME_DEFAULT = 23   -- mientras no hay ninguno medido: con esto busca hasta C.SEARCH_WINDOW, como antes
+C.HOP_TIME_MAX = 90       -- más que esto no fue un salto normal (Roblox se cerró o se reinició): no se apunta
+C.HOP_TIME_KEEP = 5       -- cuántos saltos recuerda
+C.HOP_TIME_MARGIN = 3     -- decidir, elegir servidor y mandar el aviso
 C.CALIBRATION_TIMEOUT = 1500
 C.MIN_NEW_FOR_SAMPLE = 10
 C.CYCLE_RESET = false
@@ -1788,7 +1796,7 @@ function H.checkNewEggs(list)
 		if renewed and not r.first then r.first = phase end
 		-- (v7.52) ¿Ya se ven los huevos de este ciclo? Con eso basta para contar el servidor. Sin los de antes para comparar, valen
 		-- si ya pasó el momento en que todavía se ven los viejos.
-		if renewed and H.checkAllIn(list, r, phase, new, night) then r.ok, r.full, r.count = true, true, #list end
+		if renewed and H.checkAllIn(list, r, phase, new, night) then r.ok, r.full = true, true end
 		if new >= C.DRY_MIN_EGGS and renewed and (r.old ~= nil or phase >= C.REVALIDATE_UNTIL) then r.seen = true end
 		r.same = (new <= r.new and new >= C.DRY_MIN_EGGS) and r.same + 1 or 0
 		r.new = new
@@ -1798,10 +1806,6 @@ function H.checkNewEggs(list)
 				and (not r.first or phase >= r.first + C.HATCH_SECONDS or r.old == nil))
 			or (r.old ~= nil and renewed and new >= r.base * C.FILL_RATIO and r.same >= need
 				and phase >= math.max(r.first + C.HATCH_SECONDS, C.NOTIFY_RENEW_SETTLE))
-	end
-	if r.full then
-		if #list > r.count then r.grewAt = os.clock() end
-		r.count = #list
 	end
 	if r.ok and #list >= C.DRY_MIN_EGGS then   -- en la noche el juego quita los huevos: esa lista vacía no sirve para comparar
 		local keys, ids = {}, {}
@@ -1820,11 +1824,6 @@ end
 function H.allIn()
 	local phase, r = cyclePhase(), H.renew
 	return phase ~= nil and r ~= nil and r.full == true and math.abs(r.c - H.cycleStart(phase)) <= 2
-end
--- (v7.54) ¿Siguen apareciendo huevos después de haber avisado? Entonces todavía no conviene saltar.
-function H.stillComing()
-	local phase, r = cyclePhase(), H.renew
-	return phase ~= nil and phase < C.VERIFY_MAX and H.allIn() and r.grewAt ~= nil and os.clock() - r.grewAt < C.GROW_WAIT
 end
 -- (v7.52) ¿Ya leí huevos de este ciclo aquí, aunque sigan saliendo más?
 function H.eggsSeen()
@@ -1861,7 +1860,45 @@ function pullEggs(timeout)
 	return list
 end
 
+-- (v7.55) Primer escaneo bueno en el servidor al que salté: se apunta cuánto tardó. Va en el archivo de estado porque el script
+-- arranca de cero en cada servidor. Si llegó en pleno reinicio no se apunta: ahí lo que tarda es el juego en sacar los huevos.
+function H.noteHopTime(n)
+	if not state.hopTo or H.hopSent then return end   -- hopSent: el teleport ya salió y este escaneo todavía es del servidor viejo
+	local mine, phase = state.hopTo == game.JobId, cyclePhase()
+	if mine and n < C.DRY_MIN_EGGS then return end
+	state.hopTo = nil
+	local took = os.time() - (state.lastHopAt or 0)
+	if mine and phase and phase - took >= 0 and took >= 1 and took <= C.HOP_TIME_MAX then
+		state.hopTimes = state.hopTimes or {}
+		table.insert(state.hopTimes, 1, took)
+		state.hopTimes[C.HOP_TIME_KEEP + 1] = nil
+	end
+	saveState()
+end
+-- Con cuánto cuenta para el siguiente: el segundo más lento de los últimos, para que uno malo de casualidad no decida
+function H.hopTime()
+	local t = {}
+	for _, v in ipairs(state.hopTimes or {}) do t[#t + 1] = v end
+	if #t == 0 then return C.HOP_TIME_DEFAULT end
+	table.sort(t, function(a, b) return a > b end)
+	return #t >= 3 and t[2] or t[1]
+end
+-- Hasta qué segundo del ciclo le conviene saltar para seguir buscando: que llegue, lea y avise antes del cierre
+function H.searchUntil(window)
+	return math.min(window, C.CYCLE_SECONDS - C.NOTIFY_MIN_REMAINING - C.HOP_TIME_MARGIN - H.hopTime())
+end
+
+-- ¿El salto de búsqueda que está por salir llegaría tarde? (el margen ya se gastó en elegir servidor). Pasado el cierre no aplica:
+-- esos saltos son por otra cosa (servidor sin respuesta).
+function H.lateToSearch()
+	local phase = cyclePhase()
+	if not phase or not state.autoHop then return false end
+	local close = C.CYCLE_SECONDS - C.NOTIFY_MIN_REMAINING
+	return phase < close and phase > H.searchUntil(C.SEARCH_WINDOW) + C.HOP_TIME_MARGIN
+end
+
 function commitEggs(list)
+	pcall(H.noteHopTime, #list)
 	pcall(trackChanges, list)
 	pcall(H.checkNewEggs, list)
 	for _, e in ipairs(list) do e.scans = (e.scans or 0) + 1 end   -- v7.52: si el huevo no cambió, es la misma ficha del escaneo anterior
@@ -2877,6 +2914,13 @@ local function loadState()
 					if type(d.picks) == "table" then state.picks = d.picks end
 					if type(d.blockedUntil) == "number" then state.blockedUntil = d.blockedUntil end
 					if type(d.lastHopAt) == "number" then state.lastHopAt = d.lastHopAt end
+					if type(d.hopTo) == "string" then state.hopTo = d.hopTo end
+					if type(d.hopTimes) == "table" then
+						state.hopTimes = {}
+						for _, v in ipairs(d.hopTimes) do
+							if type(v) == "number" and #state.hopTimes < C.HOP_TIME_KEEP then table.insert(state.hopTimes, v) end
+						end
+					end
 					if type(d.placeId) == "number" then state.placeId = d.placeId end
 					if type(d.pricesAt) == "number" then state.pricesAt = d.pricesAt end
 					if type(d.pricesCheckAt) == "number" then state.pricesCheckAt = d.pricesCheckAt end
@@ -3472,6 +3516,12 @@ local function doHop(myToken)
 			return
 		end
 
+		-- (v7.55) elegir servidor tardó y ya no alcanza a avisar allá: me quedo (lo que sigue es prepararse para el reinicio)
+		if not H.goingLast and H.lateToSearch() then
+			hopping = false
+			return
+		end
+
 		if server and teleportFails >= C.FAILS_BEFORE_RANDOM then
 			-- Varios teleports seguidos fallaron: pruebo uno aleatorio
 			server = nil
@@ -3510,6 +3560,7 @@ local function doHop(myToken)
 	currentTarget = server and server.id or nil
 	hopStage = "teleport"
 	state.lastHopAt = os.time()
+	state.hopTo, H.hopSent = server and server.id or nil, true
 	state.visited[game.JobId] = os.time()   -- v7.33: si llegué en el ciclo anterior, también lo revisé en este
 	if H.goingLast then
 		state.lastHopCycle, state.lastHopFrom = H.cycleStart(cyclePhase() or 0), game.JobId
@@ -3802,7 +3853,7 @@ local function huntTick()
 	local phase = cyclePhase()
 	-- Ventana larga si ya salió un raro este ciclo; corta si no ha salido nada
 	local foundCycle = rareThisCycle(phase)
-	local windowLen = foundCycle and C.SEARCH_WINDOW or C.QUICK_WINDOW
+	local windowLen = H.searchUntil(foundCycle and C.SEARCH_WINDOW or C.QUICK_WINDOW)
 	local stale = phase ~= nil and phase >= windowLen
 	-- Sin soporte de archivos la calibración no se puede guardar: mejor no quedarse esperando
 	local calibrating = C.CYCLE_MODE == "auto" and state.cycleOffset == nil and canFile
@@ -3852,7 +3903,7 @@ local function huntTick()
 		state.rareCycleStart = H.cycleStart(phase)
 		saveState()
 		foundCycle = true
-		windowLen = C.SEARCH_WINDOW
+		windowLen = H.searchUntil(C.SEARCH_WINDOW)
 		stale = phase >= windowLen
 	end
 
@@ -3906,9 +3957,6 @@ local function huntTick()
 			hopAt = nil
 			dryCount = 0
 			setHop(string.format("Esperando huevos nuevos: %d/%d", fillN or 0, C.EXPECTED_EGGS), THEME.Cyan)
-		elseif H.stillComing() then
-			hopAt, hopCap = nil, nil
-			setHop(string.format("Siguen saliendo huevos: %d", #eggs), THEME.Cyan)
 		elseif rareConfirmed and C.HOLD_IF_ALONE and #Players:GetPlayers() <= 1 then
 			hopAt, hopCap = nil, nil
 			botMode = "holding"
@@ -4030,7 +4078,7 @@ task.spawn(function()
 			if toStart < wait then wait = toStart + math.random() * 0.2 end
 			local toOpen = (C.NOTIFY_RENEW_SETTLE - ph) % C.CYCLE_SECONDS
 			-- (v7.35) mientras verifica los huevos nuevos escanea más seguido
-			if ph < C.VERIFY_MAX and (not H.eggsReady() or H.allIn()) then wait = math.min(wait, C.VERIFY_SCAN_SECONDS) end
+			if ph < C.VERIFY_MAX and not H.eggsReady() then wait = math.min(wait, C.VERIFY_SCAN_SECONDS) end
 			if toOpen < wait then wait = math.max(0.3, toOpen + 0.1 + math.random() * 0.4) end
 		end
 		task.wait(wait)
