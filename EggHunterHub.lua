@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.58 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.59 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal, Divine y Admin de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,13 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.59 (pedido de Daniel: nada de avisos sin tiempo de llegar y todos listos al reiniciar; va con el mismo Worker):
+    · Los avisos se cierran cuando faltan 50 s (antes 42): contando lo que tarda el envío, ya no salen tarjetas nuevas con menos de 40.
+      La búsqueda termina antes en la misma medida, así nadie salta para encontrar algo que ya no se puede avisar.
+    · El último salto deja 12 s de margen (antes 5) y, si no alcanza, el bot se queda y avisa ahí mismo al reiniciar.
+    · Una versión nueva ya no se arranca cerca del reinicio (solo del segundo 30 al 200), y el salto por «mucho rato aquí» tampoco cae
+      ahí: los dos podían dejar al bot cargando justo cuando salen los huevos.
 
   NOVEDADES v7.58 (pedido de Daniel; va con el mismo Worker):
     · Gráficos de Roblox siempre en manual y al mínimo. Se ponen solos al entrar a cada servidor y, si Roblox los regresa a automático,
@@ -136,7 +143,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.58"
+local SELF_VERSION = "7.59"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -353,8 +360,8 @@ C.REVALIDATE_UNTIL = 8         -- v7.13: 10 -> 8 (los avisos abren en el segundo
                                -- Ponlo en 300 si alguna vez quieres volver a revalidar siempre.
 C.REVALIDATE_SETTLE = 1.2
 C.REVALIDATE_TIMEOUT = 6
-C.NOTIFY_MIN_REMAINING = 42    -- v7.43: 63 -> 42 (pedido de Daniel). Con menos que esto para la renovación NO se avisa nada.
-                               -- El Worker cierra a los 38 s (CIERRE_MS): los 4 s de más son para que el aviso alcance a llegar.
+C.NOTIFY_MIN_REMAINING = 50    -- v7.59: 42 -> 50 (pedido de Daniel) · v7.43: 63 -> 42. Con menos que esto para la renovación NO se avisa nada.
+                               -- El Worker cierra a los 38 s (CIERRE_MS): lo de más es para que el aviso llegue con 40 s o más por delante.
 C.CLOSE_REMAINING = 38         -- v7.43: igual que CIERRE_MS del Worker: desde aquí ya no cuenta servidores
 C.NOTIFY_RENEW_SETTLE = 5   -- v7.36: 6 -> 5. No bajarlo de 5: el Worker toma como repetido lo que llegue antes del segundo 4
 C.FULL_EGGS = 10   -- v7.55: 11 -> 10 · v7.54: 100 -> 11 (pedido de Daniel). Con estos huevos nuevos a la vista avisa y salta
@@ -371,7 +378,7 @@ C.LAST_HOP = true              -- false = quedarse donde esté, como antes
 C.LAST_HOP_MIN_REMAINING = 30  -- el último salto se intenta hasta que falten estos segundos para el reinicio
 C.LAST_HOP_ALONE_REMAINING = 40 -- si está solo, espera hasta aquí: al irse el último, Roblox cierra el servidor y
                                -- el link del aviso deja de servir
-C.LAST_HOP_MARGIN = 5           -- v7.56: además de lo que tarda este bot en saltar (H.hopTime), para llegar antes del reinicio
+C.LAST_HOP_MARGIN = 12           -- v7.59: 5 -> 12 · v7.56: además de lo que tarda este bot en saltar (H.hopTime), para llegar antes del reinicio
 C.LAST_HOP_ABORT = 12          -- si buscar servidor tardó tanto que falta menos que esto, ya no salta
 C.LAST_HOP_ALWAYS = false      -- true = último salto SIEMPRE, también cuando en su servidor no avisó nada
 C.DROPPED_PRIORITY_BOOST = 2
@@ -455,7 +462,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1       -- v7.39: 1.5 -> 1 · v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.58"
+C.VERSION = "7.59"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -509,6 +516,8 @@ C.REST_UI_STEP = 5             -- el contador del descanso se actualiza cada tan
 C.REST_PREFETCH_BEFORE = 15    -- pide su próximo servidor estos segundos antes del reinicio
 C.REST_CLAIM_BEFORE = 26       -- v7.45: antes del reinicio aparta su propio servidor a estos segundos, más el mismo reparto de 0 a 8 s
 C.REST_PREFETCH_SPREAD = 8     -- v7.39: …más de 0 a 8 s según el bot, para no pedir todos en el mismo instante (15 + 8 < 25)
+C.UPDATE_FROM, C.UPDATE_TO = 30, 200   -- v7.59: entre qué segundos del ciclo se puede arrancar una versión nueva
+C.MAX_STAY_EXTRA = 90          -- v7.59: lo más que se aplaza el salto de C.MAX_STAY_SECONDS por estar cerca el reinicio
 C.UPDATE_LOOP_SECONDS = 600    -- v7.39: el que no salta también revisa si hay versión nueva
 C.HEARTBEAT_REST_SECONDS = 180 -- latido más espaciado mientras descansa (v6.8: 90 -> 180)
 
@@ -1011,6 +1020,13 @@ function H.checkUpdate()
 				local fn = loadstring(src)
 				if fn then
 					_G.EggHunterHotLoaded = true
+				-- v7.59: cerca del reinicio se espera. Si salta antes, el siguiente servidor ya carga la nueva
+				while H.phaseNow do
+					local ph = H.phaseNow()
+					if not ph or (ph >= C.UPDATE_FROM and ph <= C.UPDATE_TO) then break end
+					task.wait(1 + math.random())
+					if H.instance ~= nil and _G.EggHunterInstance ~= H.instance then return end
+				end
 					__log(string.format("Versión nueva en GitHub (%d > %d): la arranco ya mismo",
 						__verNum(src), __verOfText(C.VERSION)))
 					_G.EggHunterLocalRun = true   -- la copia nueva no debe volver a pasar por el lanzador
@@ -1632,6 +1648,8 @@ function cyclePhase()
 	if not offset then return nil end
 	return (serverClock() - offset) % C.CYCLE_SECONDS
 end
+
+H.phaseNow = cyclePhase   -- v7.59: para lo que está más arriba en el archivo (H.checkUpdate)
 
 -- Hora (en segundos) a la que empezó el ciclo actual: sirve para saber si algo guardado es de ESTE ciclo
 function H.cycleStart(phase)
@@ -3829,6 +3847,12 @@ function H.lastHopCheck(remain)
 	return "go"
 end
 
+-- (v7.59) ¿Está tan cerca el reinicio que un salto llegaría tarde, o acaba de pasar y todavía se verifican los huevos?
+function H.nearRenew()
+	local phase = cyclePhase()
+	return phase ~= nil and (phase < C.VERIFY_MAX or C.CYCLE_SECONDS - phase < H.hopTime() + C.LAST_HOP_MARGIN)
+end
+
 -- ¿Se están llenando todavía los huevos?
 local function fillStatus()
 	if C.EXPECTED_EGGS <= 0 or not scannedOnce then return false end
@@ -3888,7 +3912,9 @@ local function huntTick()
 	if not knowsGame then return end
 
 	-- Red de seguridad: nunca se queda más de MAX_STAY_SECONDS en el mismo servidor, pase lo que pase
-	if os.clock() - huntStartedAt > C.MAX_STAY_SECONDS then
+	-- (v7.59) Si el reinicio está cerca se aplaza un poco: saltando ahora llegaría tarde a los huevos nuevos
+	local over = os.clock() - huntStartedAt - C.MAX_STAY_SECONDS
+	if over > C.MAX_STAY_EXTRA or (over > 0 and not H.nearRenew()) then
 		hopAt, hopCap = nil, nil
 		setHop("Mucho rato en este servidor • saltando", THEME.Warn)
 		hopServer()
