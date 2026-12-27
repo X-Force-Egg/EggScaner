@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.56 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.58 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal, Divine y Admin de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,15 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.58 (pedido de Daniel; va con el mismo Worker):
+    · Gráficos de Roblox siempre en manual y al mínimo. Se ponen solos al entrar a cada servidor y, si Roblox los regresa a automático,
+      los vuelve a bajar en máximo 20 s (C.LOW_GRAPHICS). También repasa que el render siga apagado y el límite de FPS puesto.
+
+  NOVEDADES v7.57 (pedido de Daniel; va con el Worker v13.50, con uno más viejo funciona igual que la v7.56):
+    · El salto automático también se enciende y se apaga desde la pestaña Bots de la página. Cuenta como tocar el botón del bot: queda
+      guardado y sigue así en el próximo servidor o si Roblox se cierra. Manda lo último que se haya tocado, el botón o la página.
+    · Con el salto apagado el bot le pregunta al Worker cada 45 s, para que encenderlo no tarde.
 
   NOVEDADES v7.56 (que todos avisen a la vez al reiniciar; va con el mismo Worker):
     · Último salto: solo lo hace el bot que, por lo que tarda, llega antes del reinicio. El que no, se queda donde está y avisa a tiempo
@@ -127,7 +136,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.56"
+local SELF_VERSION = "7.58"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -326,6 +335,8 @@ C.UI_CHECK_SECONDS = 900       -- v7.33: el diseño casi nunca cambia: se revisa
 -- Bajo consumo (recomendado para bots 24/7). La UI del hub sigue visible.
 C.LOW_POWER_MODE = true        -- apaga el render 3D (pantalla del juego en negro); pon false si quieres verlo
 C.FPS_CAP = 20                 -- límite de FPS en bajo consumo (si tu ejecutor tiene setfpscap)
+C.LOW_GRAPHICS = true          -- v7.58: calidad gráfica en manual y nivel 1; pon false para no tocar los gráficos de Roblox
+C.GRAPHICS_CHECK_SECONDS = 20  -- v7.58: cada cuánto revisa que no hayan vuelto a automático
 
 -- Frescura / disponibilidad
 C.AVAILABLE_STATES = { Slot = true, Dropped = true }
@@ -444,7 +455,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1       -- v7.39: 1.5 -> 1 · v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.56"
+C.VERSION = "7.58"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -902,6 +913,8 @@ function H.readState()
 	if okJ and type(d) == "table" then return d end
 	return {
 		hopOff = raw:find('"hopOff"%s*:%s*true') ~= nil,
+		hopOrder = raw:match('"hopOrder"%s*:%s*"(%d+)"'),
+		hopAt = tonumber(raw:match('"hopAt"%s*:%s*(%d+)')),
 		placeId = tonumber(raw:match('"placeId"%s*:%s*(%d+)')),
 	}
 end
@@ -1494,6 +1507,26 @@ end
 -- BAJO CONSUMO
 --==================================================
 local renderLowered = false
+
+-- v7.58: calidad gráfica en manual y al mínimo. Solo escribe si está distinta. Cada ajuste va en su pcall:
+-- si el ejecutor no deja tocar uno, se queda como estaba y el bot sigue igual.
+function H.lowGraphics()
+	if not C.LOW_GRAPHICS then return end
+	-- El ajuste guardado: el mismo del menú de Roblox (Gráficos: Manual, 1)
+	local okSaved = pcall(function()
+		local gs = UserSettings():GetService("UserGameSettings")
+		local low = Enum.SavedQualitySetting.QualityLevel1
+		if gs.SavedQualityLevel ~= low then gs.SavedQualityLevel = low end
+	end)
+	-- El que se está usando ahora mismo
+	local okNow = pcall(function()
+		local rs = settings().Rendering
+		local low = Enum.QualityLevel.Level01
+		if rs.QualityLevel ~= low then rs.QualityLevel = low end
+	end)
+	return okSaved, okNow
+end
+
 local function applyLowPower()
 	if not C.LOW_POWER_MODE then return end
 	renderLowered = true
@@ -2903,6 +2936,8 @@ local function loadState()
 					-- ahí un archivo dañado o perdido también quedaba guardado como apagado.
 					state.hopOff = d.hopOff == true or nil
 					state.autoHop = not state.hopOff
+					if type(d.hopOrder) == "string" then state.hopOrder = d.hopOrder end   -- v7.57: última orden de la página ya cumplida
+					if type(d.hopAt) == "number" then state.hopAt = d.hopAt end            -- v7.57: cuándo se tocó el botón
 					local sameCycle = d.cycleSeconds == C.CYCLE_SECONDS and not C.CYCLE_RESET
 					if type(d.cycleOffset) == "number" and sameCycle then
 						state.cycleOffset = d.cycleOffset
@@ -4057,21 +4092,42 @@ UI.onAuto = function()
 	if autoRefresh then H.resumedAt = os.clock() end
 	UI.setAuto(autoRefresh)
 end
-UI.onAutoHop = function()
-	state.autoHop = not state.autoHop
-	state.hopOff = not state.autoHop or nil
+-- v7.57: lo usan el botón y la orden de la página. "hopOff" es lo único que deja el salto apagado (ver loadState)
+function H.switchHop(on)
+	state.autoHop = on
+	state.hopOff = not on or nil
 	saveState(true)   -- v7.42: de inmediato, para que no se pierda si el bot se cierra enseguida
-	if state.autoHop then
+	if on then
 		huntStartedAt = os.clock() -- si llevaba rato aquí, no salta de golpe
 	elseif hopping and hopStage == "pick" then
 		hopToken += 1 -- cancela la búsqueda en curso
 		hopping = false
 	end
 	applyHopState()
-	if state.autoHop then
+	if on then
 		setHop(C.HOP_WHEN_DRY and "Salto automático activado: busca servidores con raros"
 			or "Salto automático activado: solo salta si hay raro aquí", THEME.Green)
 	end
+end
+UI.onAutoHop = function()
+	state.hopAt = math.floor(serverClock())
+	H.switchHop(not state.autoHop)
+	H.beatNow = true   -- v7.57: que la página lo vea ya
+end
+
+-- v7.57: orden de la página, llega en la respuesta del latido: { id = "<ms × 2 + (1 si es encender)>", on = true/false }.
+-- El Worker la repite hasta que el bot contesta que la recibió; cada una se cumple una sola vez.
+function H.takeHopOrder(o)
+	local id = type(o) == "table" and type(o.on) == "boolean" and tonumber(o.id)
+	if not id or id <= (tonumber(state.hopOrder) or 0) then return end
+	state.hopOrder = tostring(o.id)
+	if id / 2000 < (state.hopAt or 0) or state.autoHop == o.on then   -- el botón se tocó después, o ya estaba así
+		saveState(true)
+	else
+		__log("Orden de la página: salto automático " .. (o.on and "encendido" or "apagado"))
+		H.switchHop(o.on)
+	end
+	H.beatNow = true   -- la confirma enseguida
 end
 
 task.spawn(function()
@@ -4164,6 +4220,7 @@ local function sendHeartbeat()
 			version = C.VERSION,
 			start = H.start,   -- v7.35
 			done = done, dc = doneCycle,   -- v7.39
+			hopAck = state.hopOrder,   -- v7.57
 		}),
 	}, 10)
 	if not res then return false, 0 end
@@ -4171,6 +4228,7 @@ local function sendHeartbeat()
 	if code ~= 200 then return false, code end
 	local okJ, data = pcall(function() return HttpService:JSONDecode(res.Body) end)
 	H.doneSent(done, doneCycle, okJ and type(data) == "table" and data.serverTime or nil)
+	if okJ and type(data) == "table" and data.hop then pcall(H.takeHopOrder, data.hop) end
 	return true, code, okJ and type(data) == "table" and tonumber(data.next) or nil
 end
 
@@ -4191,7 +4249,8 @@ if heartbeatOn then
 				__log(H.relay and "La app Auto Reconectar reporta por mí: dejo de latirle al Worker"
 					or "La app ya no reporta por mí: vuelvo a latirle al Worker")
 			end
-			if H.relay and not H.pendingDone() then
+			-- (v7.57) con el salto apagado sí pregunta él: la app no le pasa las órdenes de la página
+			if H.relay and state.autoHop and not H.beatNow and not H.pendingDone() then
 				H.setLink(true, "La app avisa al Worker por mí")
 				local t0 = os.clock()
 				while not H.beatNow and os.clock() - t0 < C.APP_CHECK_SECONDS do task.wait(0.25) end
@@ -4235,7 +4294,7 @@ if heartbeatOn then
 				if os.clock() - lastApp >= C.APP_CHECK_SECONDS then
 					lastApp = os.clock()
 					local okP, relP = pcall(H.appRelaying)
-					if okP and relP then break end
+					if okP and relP and state.autoHop then break end
 				end
 			end
 		end
@@ -4296,6 +4355,18 @@ end)
 UI.setAuto(autoRefresh)
 applyHopState()
 if UI.alive() then applyLowPower() end
+-- v7.58: gráficos al mínimo ahora, y un repaso por si Roblox los regresa a automático
+task.spawn(function()
+	local okSaved, okNow = H.lowGraphics()
+	if C.LOW_GRAPHICS then
+		__log("Gráficos al mínimo: ajuste guardado " .. (okSaved and "sí" or "no se pudo")
+			.. ", ajuste en uso " .. (okNow and "sí" or "no se pudo"))
+	end
+	while task.wait(C.GRAPHICS_CHECK_SECONDS) and UI.alive() and _G.EggHunterInstance == INSTANCE_ID do
+		H.lowGraphics()
+		applyLowPower()
+	end
+end)
 
 if state.autoHop then
 	setHop(C.HOP_WHEN_DRY and "Salto automático activado: busca servidores con raros"
