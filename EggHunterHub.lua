@@ -1,5 +1,5 @@
 --[[
-  EGG HUNTER HUB v7.55 - lógica (el diseño va en EggHunterHub_UI.lua)
+  EGG HUNTER HUB v7.56 - lógica (el diseño va en EggHunterHub_UI.lua)
 
   Escanea el servidor, avisa al radar los huevos Secret, Eternal, Divine y Admin de $500M/s o más
   (en las zonas permitidas) y salta de servidor. Si un teleport falla, reintenta.
@@ -8,6 +8,12 @@
     1) EggHunterHub_UI.lua -> carpeta workspace del ejecutor (el diseño)
     2) EggHunterHub.lua  -> carpetas autoexec y workspace
     3) Sube este mismo archivo a GitHub (C.SCRIPT_URL) para que los saltos usen la versión nueva.
+
+  NOVEDADES v7.56 (que todos avisen a la vez al reiniciar; va con el mismo Worker):
+    · Último salto: solo lo hace el bot que, por lo que tarda, llega antes del reinicio. El que no, se queda donde está y avisa a tiempo
+      ahí. Medido en vivo con 270 bots: los lentos (45 a 60 s por salto) llegaban al otro servidor con el ciclo ya empezado.
+    · El bot que llega recién empezado el ciclo avisa desde el segundo 5 (antes esperaba al 8).
+    · Lo que tarda en saltar también se mide cuando el reinicio lo agarra en camino. Antes esos saltos, los más lentos, no contaban.
 
   NOVEDADES v7.55 (pedidos de Daniel; va con el mismo Worker):
     · Último salto de búsqueda: cada bot mide lo que tarda en llegar a otro servidor y leer sus huevos. Si por lo que tarda ya no
@@ -121,7 +127,7 @@
 
 -- OJO: este número tiene que ser EL MISMO que C.VERSION de más abajo. Si cambias uno, cambia el otro
 -- (si no coinciden, el arranque lo avisa en la consola y en EggHunterHub_boot.log).
-local SELF_VERSION = "7.55"
+local SELF_VERSION = "7.56"
 
 -- Lee el número de versión ("7.2" -> 7002).
 -- El texto que se busca se arma en dos trozos A PROPÓSITO: si apareciera entero aquí arriba, el buscador
@@ -327,6 +333,7 @@ C.NOTIFY_CARRIED = true   -- v7.30: true = los que lo llevan SI se avisan (state
 C.UNAVAILABLE_STATES = { Claimed = true }   -- v7.27: "Claimed" (visto en el juego) = alguien ya lo reclamo: no se avisa
 C.NOTIFY_UNKNOWN_STATE = true
 C.STALE_CLEAR_SECONDS = 12
+C.ARRIVED_NEW_AFTER = 5        -- v7.56: el que llega ya empezado el ciclo toma como nuevos los huevos que ve desde este segundo (antes 8)
 C.REVALIDATE_UNTIL = 8         -- v7.13: 10 -> 8 (los avisos abren en el segundo 6: la ventana de
                                -- revalidado baja de 4 s a 2 s). v7.7: 45 -> 10. Todos salen de golpe al reinicio, así que pasados
                                -- 10 s del ciclo ya no hay nada que revalidar: se manda lo que se acaba de ver,
@@ -353,6 +360,7 @@ C.LAST_HOP = true              -- false = quedarse donde esté, como antes
 C.LAST_HOP_MIN_REMAINING = 30  -- el último salto se intenta hasta que falten estos segundos para el reinicio
 C.LAST_HOP_ALONE_REMAINING = 40 -- si está solo, espera hasta aquí: al irse el último, Roblox cierra el servidor y
                                -- el link del aviso deja de servir
+C.LAST_HOP_MARGIN = 5           -- v7.56: además de lo que tarda este bot en saltar (H.hopTime), para llegar antes del reinicio
 C.LAST_HOP_ABORT = 12          -- si buscar servidor tardó tanto que falta menos que esto, ya no salta
 C.LAST_HOP_ALWAYS = false      -- true = último salto SIEMPRE, también cuando en su servidor no avisó nada
 C.DROPPED_PRIORITY_BOOST = 2
@@ -436,7 +444,7 @@ C.ARRIVAL_FAST_SCANS = 4
 C.ARRIVAL_SCAN_DELAY = 1       -- v7.39: 1.5 -> 1 · v7.13: 2 -> 1.5 · se decide antes si la sala sirve o no
 
 -- Worker compartido
-C.VERSION = "7.55"
+C.VERSION = "7.56"
 C.WORKER_SERVERS = true        -- la lista de servidores la pide el Worker una sola vez para todos los bots
 C.WORKER_FALLBACK = true       -- si el Worker no puede darla, preguntar a Roblox directamente
 -- (v6.3, Worker v11.3) El Worker elige y RESERVA servidores para mí hasta el fin del ciclo: ningún otro bot
@@ -1769,7 +1777,7 @@ function H.checkAllIn(list, r, phase, new, night)
 	end
 	if good < C.FULL_EGGS then return false end   -- todavía les faltan datos
 	-- son nuevos: vi la noche antes, no estaban en el ciclo pasado, o acabo de llegar y los viejos ya no pueden seguir aquí
-	return night or freshIds >= C.FULL_EGGS or (r.oldIds == nil and phase >= C.REVALIDATE_UNTIL)
+	return night or freshIds >= C.FULL_EGGS or (r.oldIds == nil and phase >= C.ARRIVED_NEW_AFTER)
 end
 function H.checkNewEggs(list)
 	local phase = cyclePhase()
@@ -1797,7 +1805,7 @@ function H.checkNewEggs(list)
 		-- (v7.52) ¿Ya se ven los huevos de este ciclo? Con eso basta para contar el servidor. Sin los de antes para comparar, valen
 		-- si ya pasó el momento en que todavía se ven los viejos.
 		if renewed and H.checkAllIn(list, r, phase, new, night) then r.ok, r.full = true, true end
-		if new >= C.DRY_MIN_EGGS and renewed and (r.old ~= nil or phase >= C.REVALIDATE_UNTIL) then r.seen = true end
+		if new >= C.DRY_MIN_EGGS and renewed and (r.old ~= nil or phase >= C.ARRIVED_NEW_AFTER) then r.seen = true end
 		r.same = (new <= r.new and new >= C.DRY_MIN_EGGS) and r.same + 1 or 0
 		r.new = new
 		local need = new >= r.base and 1 or 2
@@ -1861,14 +1869,16 @@ function pullEggs(timeout)
 end
 
 -- (v7.55) Primer escaneo bueno en el servidor al que salté: se apunta cuánto tardó. Va en el archivo de estado porque el script
--- arranca de cero en cada servidor. Si llegó en pleno reinicio no se apunta: ahí lo que tarda es el juego en sacar los huevos.
+-- arranca de cero en cada servidor. Si el reinicio lo agarró en camino, cuenta hasta que arrancó aquí: lo demás es el juego sacando
+-- los huevos (v7.56).
 function H.noteHopTime(n)
 	if not state.hopTo or H.hopSent then return end   -- hopSent: el teleport ya salió y este escaneo todavía es del servidor viejo
 	local mine, phase = state.hopTo == game.JobId, cyclePhase()
 	if mine and n < C.DRY_MIN_EGGS then return end
 	state.hopTo = nil
 	local took = os.time() - (state.lastHopAt or 0)
-	if mine and phase and phase - took >= 0 and took >= 1 and took <= C.HOP_TIME_MAX then
+	if phase and phase < took then took = math.floor(took - (os.clock() - ARRIVED_AT)) + 2 end
+	if mine and phase and took >= 1 and took <= C.HOP_TIME_MAX then
 		state.hopTimes = state.hopTimes or {}
 		table.insert(state.hopTimes, 1, took)
 		state.hopTimes[C.HOP_TIME_KEEP + 1] = nil
@@ -3511,7 +3521,7 @@ local function doHop(myToken)
 		if hopToken ~= myToken then return end
 
 		-- (v7.33) el último salto ya no alcanza a llegar antes del reinicio: me quedo
-		if H.goingLast and C.CYCLE_SECONDS - (cyclePhase() or 0) < C.LAST_HOP_ABORT then
+		if H.goingLast and C.CYCLE_SECONDS - (cyclePhase() or 0) < math.max(C.LAST_HOP_ABORT, H.hopTime()) then
 			hopping = false
 			return
 		end
@@ -3775,6 +3785,7 @@ function H.lastHopCheck(remain)
 	local reported = H.reportedHere()
 	if not reported and not C.LAST_HOP_ALWAYS then return nil end
 	if sending or hasPendingNotify() then return "send" end
+	if remain < H.hopTime() + C.LAST_HOP_MARGIN then return nil end   -- v7.56: llegaría con el ciclo empezado: me quedo y aviso aquí
 	if reported and C.HOLD_IF_ALONE and #Players:GetPlayers() <= 1 and remain > C.LAST_HOP_ALONE_REMAINING then
 		return "alone"
 	end
