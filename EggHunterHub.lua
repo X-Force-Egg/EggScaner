@@ -1,7 +1,7 @@
--- EGG HUNTER HUB v7.62 · lógica (el diseño va en EggHunterHub_UI.lua)
+-- EGG HUNTER HUB v7.63 · lógica (el diseño va en EggHunterHub_UI.lua)
 -- Instalar: este archivo en autoexec y workspace, y el diseño en workspace. Para actualizar a todos: subir este archivo y version.txt a GitHub.
 -- El número de versión va en DOS lugares y tiene que ser el mismo: SELF_VERSION (aquí) y C.VERSION (en CONFIG).
-local SELF_VERSION = "7.62"
+local SELF_VERSION = "7.63"
 
 -- Partido en dos a propósito: entero, el buscador de versiones lo encontraría antes que el de CONFIG
 local VNEEDLE = "C.VERSION" .. ' = "'
@@ -154,7 +154,7 @@ end)
 
 -- ===== CONFIG =====
 local C = {}
-C.VERSION = "7.62"             -- igual que SELF_VERSION, arriba del todo
+C.VERSION = "7.63"             -- igual que SELF_VERSION, arriba del todo
 
 -- Archivos y actualización (GitHub)
 C.BASE_URL = "https://raw.githubusercontent.com/X-Force-Egg/EggScaner/main/"
@@ -226,7 +226,7 @@ C.NOTIFY_UNKNOWN_STATE = true
 C.NOTIFY_RARITIES = { Secret = true, Eternal = true, Divine = true, Admin = true }
 C.MIN_NOTIFY_VALUE = 500e6
 C.ANY_AREA_RARITIES = { Admin = true }      -- estas avisan en cualquier zona
-C.ALWAYS_NOTIFY_PETS = { ["General Nutcracker"] = true }   -- avisan siempre, sin mínimo ni zona
+C.ALWAYS_NOTIFY_PETS = { ["General Nutcracker"] = true, ["Frosthorn Beast"] = true }   -- avisan siempre, sin mínimo ni zona
 
 -- Zonas. BLOCK gana sobre todo lo demás; luego FORCE. Los nombres van en minúsculas y SIN espacios ("northpole"),
 -- y valen por trozo de texto. La única que compara palabra completa es NO_NOTIFY_AREAS ("snow" no calla a "Snowy Village").
@@ -244,7 +244,7 @@ C.IGNORE_XMAS_AREAS = { "nutcrackerkingdom", "candycaneforest" }
 C.IGNORE_XMAS_RARITIES = { Secret = true, Eternal = true }
 C.IGNORE_XMAS_PETS = {
 	["Nutcracker Conductor"] = true,   -- Nutcracker Kingdom (General Nutcracker sí avisa: C.ALWAYS_NOTIFY_PETS)
-	["Canefang"] = true, ["Frosthorn Beast"] = true,                  -- Candycane Forest
+	["Canefang"] = true,               -- Candycane Forest (Frosthorn Beast sí avisa: C.ALWAYS_NOTIFY_PETS)
 }
 C.FORCE_NOTIFY_PETS = {
 	["Borealis Jellyfish"] = true, ["Pinecrest Turtle"] = true, ["Fractal Frost"] = true,   -- Christmas Village
