@@ -1,7 +1,7 @@
--- EGG HUNTER HUB v7.64 · lógica (el diseño va en EggHunterHub_UI.lua)
+-- EGG HUNTER HUB v7.65 · lógica (el diseño va en EggHunterHub_UI.lua)
 -- Instalar: este archivo en autoexec y workspace, y el diseño en workspace. Para actualizar a todos: subir este archivo y version.txt a GitHub.
 -- El número de versión va en DOS lugares y tiene que ser el mismo: SELF_VERSION (aquí) y C.VERSION (en CONFIG).
-local SELF_VERSION = "7.64"
+local SELF_VERSION = "7.65"
 
 -- Partido en dos a propósito: entero, el buscador de versiones lo encontraría antes que el de CONFIG
 local VNEEDLE = "C.VERSION" .. ' = "'
@@ -154,7 +154,7 @@ end)
 
 -- ===== CONFIG =====
 local C = {}
-C.VERSION = "7.64"             -- igual que SELF_VERSION, arriba del todo
+C.VERSION = "7.65"             -- igual que SELF_VERSION, arriba del todo
 
 -- Archivos y actualización (GitHub)
 C.BASE_URL = "https://raw.githubusercontent.com/X-Force-Egg/EggScaner/main/"
@@ -226,30 +226,17 @@ C.NOTIFY_UNKNOWN_STATE = true
 C.NOTIFY_RARITIES = { Secret = true, Eternal = true, Divine = true, Admin = true }
 C.MIN_NOTIFY_VALUE = 500e6
 C.ANY_AREA_RARITIES = { Admin = true }      -- estas avisan en cualquier zona
-C.ALWAYS_NOTIFY_PETS = { ["General Nutcracker"] = true, ["Frosthorn Beast"] = true }   -- avisan siempre, sin mínimo ni zona
+C.ALWAYS_NOTIFY_PETS = {}   -- avisan siempre, sin mínimo ni zona
 
--- Zonas. BLOCK gana sobre todo lo demás; luego FORCE. Los nombres van en minúsculas y SIN espacios ("northpole"),
+-- Zonas. BLOCK gana sobre todo lo demás; luego FORCE. Los nombres van en minúsculas y SIN espacios ("crystalcavern"),
 -- y valen por trozo de texto. La única que compara palabra completa es NO_NOTIFY_AREAS ("snow" no calla a "Snowy Village").
 C.BLOCK_AREAS = { "torment", "stormlands" }   -- nunca avisan nada
-C.FORCE_NOTIFY_AREAS = { "krampuscastle" }    -- avisan todo lo que cumpla rareza y valor
+C.FORCE_NOTIFY_AREAS = {}    -- avisan todo lo que cumpla rareza y valor
 C.NO_NOTIFY_AREAS = { "forest", "lake", "desert", "jungle", "snow", "volcano", "abyss", "prehistoric", "storm" }
-C.ALWAYS_NOTIFY_AREAS = {                     -- excepciones a la lista de arriba (ej. "Enchanted Forest" lleva "forest")
-	"enchanted", "christmas", "xmas", "navidad", "santa", "holiday", "winterfest",
-	"gingerbread", "candy", "candycane", "nutcracker", "krampus", "elf", "northpole", "reindeer",
-}
-C.SECRET_AREAS = { "enchanted", "alien", "tundra", "crystalcavern", "christmas", "xmas", "navidad" }   -- los Secret solo avisan en estas
+C.ALWAYS_NOTIFY_AREAS = { "enchanted" }       -- excepciones a la lista de arriba ("Enchanted Forest" lleva "forest")
+C.SECRET_AREAS = { "enchanted", "alien", "tundra", "crystalcavern" }   -- los Secret solo avisan en estas
 C.NO_ETERNAL_AREAS = { "cosmic", "blossom" }  -- aquí los Eternal no avisan
--- Navidad: en Nutcracker Kingdom y Candycane Forest no avisan ni Secret ni Eternal (por zona o por nombre)
-C.IGNORE_XMAS_AREAS = { "nutcrackerkingdom", "candycaneforest" }
-C.IGNORE_XMAS_RARITIES = { Secret = true, Eternal = true }
-C.IGNORE_XMAS_PETS = {
-	["Nutcracker Conductor"] = true,   -- Nutcracker Kingdom (General Nutcracker sí avisa: C.ALWAYS_NOTIFY_PETS)
-	["Canefang"] = true,               -- Candycane Forest (Frosthorn Beast sí avisa: C.ALWAYS_NOTIFY_PETS)
-}
-C.FORCE_NOTIFY_PETS = {
-	["Borealis Jellyfish"] = true, ["Pinecrest Turtle"] = true, ["Fractal Frost"] = true,   -- Christmas Village
-	["Wicked Tinsel"] = true, ["Tree Spirit"] = true,                                       -- Christmas Egg
-}
+C.FORCE_NOTIFY_PETS = {}   -- avisan en cualquier zona que no esté bloqueada, desde el mínimo
 
 -- Cuándo se deja de buscar en el ciclo
 C.SEARCH_WINDOW = 232          -- si ya salió un raro en este ciclo
@@ -1035,7 +1022,6 @@ local function areaAllowed(e)
 	end
 	if blocked then return false end
 
-	local rnX = e.rarity and e.rarity.name
 	H.zoneRule = H.zoneRule or {}
 	local zr = H.zoneRule[area]
 	if zr == nil then
@@ -1044,20 +1030,12 @@ local function areaAllowed(e)
 		for _, key in ipairs(C.FORCE_NOTIFY_AREAS) do
 			if flatZ:find(key, 1, true) then zr = "force" break end
 		end
-		if zr == "none" then
-			for _, key in ipairs(C.IGNORE_XMAS_AREAS) do
-				if flatZ:find(key, 1, true) then zr = "ignore" break end
-			end
-		end
 		H.zoneRule[area] = zr
 		if zr ~= "none" then
-			H.logArea(zr .. "|" .. area, string.format("Zona vista: \"%s\" -> %s", area,
-				zr == "force" and "AVISA TODO (C.FORCE_NOTIFY_AREAS)" or "NO avisa Secret/Eternal (C.IGNORE_XMAS_AREAS)"))
+			H.logArea(zr .. "|" .. area, string.format("Zona vista: \"%s\" -> AVISA TODO (C.FORCE_NOTIFY_AREAS)", area))
 		end
 	end
 	if zr == "force" then return true end
-
-	if C.IGNORE_XMAS_RARITIES[rnX] and (zr == "ignore" or C.IGNORE_XMAS_PETS[e.name]) then return false end
 
 	if C.FORCE_NOTIFY_PETS[e.name] then return true end
 
@@ -1784,8 +1762,6 @@ end
 
 -- ===== EVENTOS DEL JUEGO Y ROBOS =====
 C.GAME_EVENTS = true
-
-C.SANTA_EVERY, C.SANTA_OFFSET, C.SANTA_LASTS = 1800, 900, 300
 C.EGG_STATE_UPDATES = true
 H.reported = {}
 
@@ -1813,18 +1789,18 @@ function H.sendGameEvent(kind, data)
 	end)
 end
 
-H.evMem = { rick = 0, bloom = 0, santa = 0, eclipse = 0, sold = 0 }
+H.evMem = { rick = 0, bloom = 0, eclipse = 0, sold = 0 }
 if canFile then
 	pcall(function()
 		if isfile("EggHunterHub_ev.txt") then
-			local a, b, c, d, e = string.match(readfile("EggHunterHub_ev.txt"), "^(%d+)|(%d+)|?(%d*)|?(%d*)|?(%d*)")
-			H.evMem.rick, H.evMem.bloom, H.evMem.santa = tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0
+			local a, b, d, e = string.match(readfile("EggHunterHub_ev.txt"), "^(%d+)|(%d+)|?%d*|?(%d*)|?(%d*)")
+			H.evMem.rick, H.evMem.bloom = tonumber(a) or 0, tonumber(b) or 0
 			H.evMem.eclipse, H.evMem.sold = tonumber(d) or 0, tonumber(e) or 0
 		end
 	end)
 end
 function H.saveEvMem()
-	if canFile then pcall(writefile, "EggHunterHub_ev.txt", string.format("%d|%d|%d|%d|%d", H.evMem.rick, H.evMem.bloom, H.evMem.santa, H.evMem.eclipse, H.evMem.sold)) end
+	if canFile then pcall(writefile, "EggHunterHub_ev.txt", string.format("%d|%d|0|%d|%d", H.evMem.rick, H.evMem.bloom, H.evMem.eclipse, H.evMem.sold)) end
 end
 
 function H.checkRick()
@@ -1868,41 +1844,6 @@ function H.checkBloom(isRetry)
 	H.saveEvMem()
 	H.sendGameEvent("bloom", { at = math.floor(t), endsAt = math.floor(endsAt) })
 	__log(string.format("Mariposas activas en el juego: se acaban en %d s (aviso al radar)", math.floor(endsAt - t)))
-end
-
-function H.checkSanta()
-	local function dato(a)
-		local okA, v = pcall(function() return workspace:GetAttribute(a) end)
-		return okA and tonumber(v) or 0
-	end
-	local t = serverClock()
-	local inicio = t - (t - C.SANTA_OFFSET) % C.SANTA_EVERY
-	local enHora = t < inicio + C.SANTA_LASTS
-	local caido = dato("SantasWorkshopMonstersLeft") > 0
-	if not caido then
-		if not enHora then return end
-		local rep = dato("SantasWorkshopRepairedAt")
-		if rep < inicio - C.SANTA_EVERY then return end
-		if (rep - C.SANTA_OFFSET) % C.SANTA_EVERY > C.SANTA_LASTS + 60 then return end
-	end
-	local endsAt = math.floor(enHora and inicio + C.SANTA_LASTS or t + 120)
-	if endsAt - t < 20 or endsAt <= H.evMem.santa + 300 then return end
-	H.evMem.santa = endsAt
-	H.saveEvMem()
-	H.sendGameEvent("santa", { at = math.floor(t), endsAt = endsAt })
-	__log(string.format("Santa está en el juego: se va en %d s (aviso al radar)", math.floor(endsAt - t)))
-end
-
-function H.checkKrampus()
-	local okS, stage = pcall(function() return workspace:GetAttribute("KrampusRageStage") end)
-	local okE, endsAt = pcall(function() return workspace:GetAttribute("KrampusRageEndsAt") end)
-	endsAt = okE and tonumber(endsAt) or nil
-	if not okS or stage ~= "Open" or not endsAt then return end
-	local t = serverClock()
-	if endsAt - t < 20 or endsAt - t > 300 or endsAt == H.krampusSeen then return end
-	H.krampusSeen = endsAt
-	H.sendGameEvent("krampus", { at = math.floor(t), endsAt = math.floor(endsAt) })
-	__log(string.format("Krampus: castillo abierto, cierra en %d s (aviso al radar)", math.floor(endsAt - t)))
 end
 
 function H.checkEclipse()
@@ -1981,14 +1922,6 @@ function H.startGameWatch()
 				end)
 			end)
 		end
-		pcall(H.checkKrampus)
-		for _, a in ipairs({ "KrampusRageStage", "KrampusRageEndsAt" }) do
-			pcall(function()
-				on(workspace:GetAttributeChangedSignal(a), function()
-					task.defer(function() pcall(H.checkKrampus) end)
-				end)
-			end)
-		end
 		pcall(H.checkEclipse)
 		for _, a in ipairs({ "CosmicEclipseStartsAt", "CosmicEclipseEndsAt", "CosmicEclipseStock" }) do
 			pcall(function()
@@ -1997,19 +1930,6 @@ function H.startGameWatch()
 				end)
 			end)
 		end
-		pcall(H.checkSanta)
-		for _, a in ipairs({ "SantasWorkshopMonstersLeft", "SantasWorkshopRepairedAt" }) do
-			pcall(function()
-				on(workspace:GetAttributeChangedSignal(a), function()
-					task.defer(function() pcall(H.checkSanta) end)
-				end)
-			end)
-		end
-
-		pcall(function()
-			local falta = C.SANTA_EVERY - (serverClock() - C.SANTA_OFFSET) % C.SANTA_EVERY
-			task.delay(falta + 1 + math.random() * 3, function() pcall(H.checkSanta) end)
-		end)
 	end
 	if C.EGG_STATE_UPDATES then
 		local shifted = netRemote("RE/EggWorld/FieldEggShifted")
