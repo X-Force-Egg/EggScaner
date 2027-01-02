@@ -2,6 +2,33 @@ return {
 	-- RAREZA ADMIN (25 dic 2026)
 	{ 1e12,     "Brockkodile",                         "Admin" },
 
+	-- NUEVOS (2 ene 2027): Crystal Cavern, Heist Egg y Drain the Lake
+	{ 80e9,     "Don Hippo",                           "Divine" },
+	{ 45e9,     "Jade Sentinel",                       "Divine" },
+	{ 13e9,     "Jesterjaw Hyenas",                    "Eternal" },
+	{ 8.5e9,    "Ruby Moonstripe",                     "Eternal" },
+	{ 3.5e9,    "Shatterhorn",                         "Secret" },
+	{ 1.5e9,    "Burglar Knuckles",                    "Secret" },
+	{ 250e6,    "Sir Sapphire",                        "Cosmic" },
+	{ 150e6,    "Shrinebird",                          "Cosmic" },
+	{ 90e6,     "Gemtail Fox",                         "Cosmic" },
+	{ 20e6,     "Vaultshell",                          "Cosmic" },
+	{ 7.5e6,    "Mining Mole",                         "Cosmic" },
+	{ 7.5e6,    "Amethyst Squirrel",                   "Mythic" },
+	{ 4e6,      "Chimewing",                           "Mythic" },
+	{ 600000,   "Vandal Fox",                          "Mythic" },
+	{ 100000,   "Night Vision Bandit",                 "Legendary" },
+
+	-- Con nombre provisional en el juego, no salen en la tabla de la zona
+	{ 45e9,     "Cavern Divine",                       "Divine" },
+	{ 8.5e9,    "Cavern Eternal",                      "Eternal" },
+	{ 3.5e9,    "Cavern Secret",                       "Secret" },
+	{ 250e6,    "Cavern Cosmic 3",                     "Cosmic" },
+	{ 150e6,    "Cavern Cosmic 2",                     "Cosmic" },
+	{ 90e6,     "Cavern Cosmic 1",                     "Cosmic" },
+	{ 7.5e6,    "Cavern Mythic 2",                     "Mythic" },
+	{ 4e6,      "Cavern Mythic 1",                     "Mythic" },
+
 	-- NUEVOS (25 dic 2026)
 	{ 85e9,     "Krampus",                             "Divine" },
 	{ 55e9,     "Frostveil Leviathan",                 "Divine" },

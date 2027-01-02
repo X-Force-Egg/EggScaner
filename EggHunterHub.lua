@@ -1,7 +1,7 @@
--- EGG HUNTER HUB v7.63 · lógica (el diseño va en EggHunterHub_UI.lua)
+-- EGG HUNTER HUB v7.64 · lógica (el diseño va en EggHunterHub_UI.lua)
 -- Instalar: este archivo en autoexec y workspace, y el diseño en workspace. Para actualizar a todos: subir este archivo y version.txt a GitHub.
 -- El número de versión va en DOS lugares y tiene que ser el mismo: SELF_VERSION (aquí) y C.VERSION (en CONFIG).
-local SELF_VERSION = "7.63"
+local SELF_VERSION = "7.64"
 
 -- Partido en dos a propósito: entero, el buscador de versiones lo encontraría antes que el de CONFIG
 local VNEEDLE = "C.VERSION" .. ' = "'
@@ -154,7 +154,7 @@ end)
 
 -- ===== CONFIG =====
 local C = {}
-C.VERSION = "7.63"             -- igual que SELF_VERSION, arriba del todo
+C.VERSION = "7.64"             -- igual que SELF_VERSION, arriba del todo
 
 -- Archivos y actualización (GitHub)
 C.BASE_URL = "https://raw.githubusercontent.com/X-Force-Egg/EggScaner/main/"
@@ -237,7 +237,7 @@ C.ALWAYS_NOTIFY_AREAS = {                     -- excepciones a la lista de arrib
 	"enchanted", "christmas", "xmas", "navidad", "santa", "holiday", "winterfest",
 	"gingerbread", "candy", "candycane", "nutcracker", "krampus", "elf", "northpole", "reindeer",
 }
-C.SECRET_AREAS = { "enchanted", "alien", "tundra", "christmas", "xmas", "navidad" }   -- los Secret solo avisan en estas
+C.SECRET_AREAS = { "enchanted", "alien", "tundra", "crystalcavern", "christmas", "xmas", "navidad" }   -- los Secret solo avisan en estas
 C.NO_ETERNAL_AREAS = { "cosmic", "blossom" }  -- aquí los Eternal no avisan
 -- Navidad: en Nutcracker Kingdom y Candycane Forest no avisan ni Secret ni Eternal (por zona o por nombre)
 C.IGNORE_XMAS_AREAS = { "nutcrackerkingdom", "candycaneforest" }
@@ -369,6 +369,7 @@ C.MUTATION_MULTIPLIERS = {
 	jolly = 4, candy = 3, wanted = 2.9, fractured = 2.75, thunderous = 2.75, enchanted = 2.85,
 	abducted = 2.5, darkmatter = 2.5, blacklisted = 2.5, copper = 2.5, aurora = 3.2, frostbite = 3, parasite = 3,
 	maple = 2.9, arctic = 2.8, scrambled = 2.75, spectral = 2.75, nitro = 2.75, musical = 2.5, spiritbloom = 2.5, bloom = 1.25,
+	firework = 3.8, diamond = 3, emerald = 3.25, galactic = 4, geode = 2,
 }
 -- El juego las manda con un nombre interno: aquí se cambian por el que se ve
 C.MUTATION_LABELS = {
